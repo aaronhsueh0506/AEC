@@ -114,8 +114,9 @@ static inline void aec_ring_read(const float* ring, int ring_size, int at, float
     if (first < n) memcpy(dst + first, ring, (size_t)(n - first) * sizeof(float));
 }
 
-/* Stage timing is on by default; -DAEC_STAGE_TIMING=0 folds the stamps to 0. A 32-bit microsecond monotonic stamp; a
- * target without CLOCK_MONOTONIC defines -DAEC_NOW_US=<fn> (no-argument function returning monotonic uint32_t microseconds). */
+/* A 32-bit monotonic microsecond stamp while AEC_STAGE_TIMING (aec.h) is 1, else 0: -DAEC_NOW_US=<fn> (no-argument function
+ * returning uint32_t microseconds) or CLOCK_MONOTONIC. Off without a flag: a 32-bit glibc with 64-bit time_t binds clock_gettime
+ * to __clock_gettime64@GLIBC_2.34, which an older target libc lacks. */
 #if AEC_STAGE_TIMING
 #ifndef AEC_NOW_US
 #include <time.h>

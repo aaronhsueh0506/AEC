@@ -42,6 +42,28 @@ when verdict requires it.
 ---
 
 
+## [Unreleased] — 2026-12-07 — Without a timing flag the sources time only with `AEC_NOW_US`
+
+On 32-bit ARM a glibc 2.35 sysroot (64-bit `time_t`) binds `clock_gettime` to `__clock_gettime64@GLIBC_2.34`, so a target whose glibc
+is older does not load a program linking a `libaec.a` built by the target's own makefile, which compiles the sources with no timing
+flag and so took `aec.h`'s default.
+
+- `aec.h`: when the build does not define `AEC_STAGE_TIMING`, it is 1 if `AEC_NOW_US` is defined and 0 otherwise (was 1). Without a
+  flag every field of `aec_get_last_timing()` / `aec_array_get_timing()` reads 0 and the library references no clock. A target times
+  with its own microsecond timer through `-DAEC_NOW_US=<fn>` (declared with `-include`), which now turns the timing on by itself, or
+  with `-DAEC_STAGE_TIMING=1` (`clock_gettime(CLOCK_MONOTONIC)`) where its libc has the symbol version the toolchain binds. This
+  replaces the source-default half of the 2026-11-16 entry "`AEC_STAGE_TIMING` is on by default".
+- Unchanged: `make` passes `-DAEC_STAGE_TIMING=$(PROFILE)` (`PROFILE` 1 by default), so the repository's builds and test outputs are as
+  before; sizes, `AEC_LAYOUT_VERSION` and `aec_process()` output are unchanged.
+- `audit-profile` compiles the built sources that call the stamp (`aec.c`, and `aec_array.c` unless `AEC_NO_ARRAY=1`) with `CFLAGS`
+  minus both macros and requires no `clock_gettime` reference; `-DAEC_STAGE_TIMING=1` is the control (2 references), and `-DAEC_NOW_US=aec_test_extern_now_us` alone
+  (declared in `test/profile_timer_fixtures.h`) must reference that stamp and no clock. The old default (2 references) and a default
+  that ignores `AEC_NOW_US` both fail it.
+
+Validation: `make test` (SIMD=1) passes, `audit-profile` included, and `make audit-profile AEC_NO_ARRAY=1` passes; the comment
+changes of `test_aec_array_flow.c` and `test/profile_timer_fixtures.h` leave `cc -E -P` output identical. With this tree, Audio_ALG's `make -C pipelines test`, `make -C pipelines/4ch test`, `make -C stream/aiaec test` and pytest
+`test_doc_layout_versions.py` / `test_c_python_map.py` (21 passed) pass.
+
 ## [Unreleased] — 2026-12-07 — `aec_uninit`; `aec_create` / `aec_destroy` only in a `HEAP_API=1` build
 
 ABI change for `c_impl/include/aec.h`, inside the unreleased 5.0.0 (`__version__` stays 5.0.0rc1). `aec_process()` output is unchanged.

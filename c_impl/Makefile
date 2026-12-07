@@ -32,8 +32,9 @@ ATTEST_STAMP ?=
 
 # PROFILE selects the per-hop stage timing (aec_get_last_timing(), aec.h): 1 (default) reads the clock seven times per hop per
 # instance, 0 builds with -DAEC_STAGE_TIMING=0 so the stamps fold to 0 and the archive links no clock. PROFILE is part of
-# CFG_SIG, so the two builds use separate obj/bin directories. A libc without POSIX CLOCK_MONOTONIC builds with PROFILE=0 or
-# supplies -DAEC_NOW_US=<fn> (see include/internal/aec_impl.h).
+# CFG_SIG, so the two builds use separate obj/bin directories. A libc without POSIX CLOCK_MONOTONIC, or older than the symbol
+# version the toolchain binds (32-bit ARM with 64-bit time_t: GLIBC_2.34), builds with PROFILE=0 or supplies -DAEC_NOW_US=<fn>
+# (see include/internal/aec_impl.h); sources compiled without either -D take aec.h's default, which reads no clock.
 PROFILE ?= 1
 ifneq ($(words $(PROFILE)),1)
 $(error PROFILE must be exactly 0 or 1, got '$(PROFILE)')
@@ -1387,6 +1388,7 @@ test-no-testing-symbols:
 	 fi; \
 	 echo "PASS: AEC_TESTING archive exports $$want test-only symbol(s)"
 
+AUDIT_PROFILE_SRC_CFLAGS = $(filter-out -DAEC_STAGE_TIMING -DAEC_STAGE_TIMING=% -DAEC_NOW_US -DAEC_NOW_US=%,$(CFLAGS))
 .PHONY: audit-profile
 # audit-profile: the PROFILE knob keys its own build and changes what is linked, asserted in both directions so the check
 # cannot pass vacuously (a build that quietly loses the flag would report a table of zeros, which reads as "free").
@@ -1414,6 +1416,25 @@ audit-profile:
 	 test "$$ns" -eq 0 || { echo "FATAL: the substituted stamp still links CLOCK_MONOTONIC" >&2; exit 1; }; \
 	 test "$$nx" -gt 0 || { echo "FATAL: a command-line EXTRA_CFLAGS dropped PROFILE=1 -- the knob is being silently overridden" >&2; exit 1; }; \
 	 echo "PASS: PROFILE=0 links no clock, PROFILE=1 does, substitution removes it, and a command-line EXTRA_CFLAGS does not defeat it"
+	@# Source default, as a target makefile compiles the sources (neither -D): no clock reference; -DAEC_STAGE_TIMING=1 is the
+	@# control that shows the count can fail, and -DAEC_NOW_US alone must time with the named stamp.
+	@mkdir -p "$(BIN_DIR)"; o="$(BIN_DIR)/audit_profile_src.o"; \
+	 srcs="$$(grep -l 'aec_now_us()' $(SRCS))"; \
+	 test -n "$$srcs" || { echo "FATAL: no source calls aec_now_us()" >&2; exit 1; }; \
+	 cnt() { nm -u "$$o" | grep -c "$$1" || true; }; \
+	 nd=0; n1=0; ne=0; nec=0; \
+	 for s in $$srcs; do \
+	   $(CC) $(AUDIT_PROFILE_SRC_CFLAGS) -c -o "$$o" "$$s" || exit 1; nd=$$((nd + $$(cnt clock_gettime))); \
+	   $(CC) $(AUDIT_PROFILE_SRC_CFLAGS) -DAEC_STAGE_TIMING=1 -c -o "$$o" "$$s" || exit 1; n1=$$((n1 + $$(cnt clock_gettime))); \
+	   $(CC) $(AUDIT_PROFILE_SRC_CFLAGS) -DAEC_NOW_US=aec_test_extern_now_us -include $(TEST_DIR)/profile_timer_fixtures.h \
+	       -c -o "$$o" "$$s" || exit 1; \
+	   ne=$$((ne + $$(cnt aec_test_extern_now_us))); nec=$$((nec + $$(cnt clock_gettime))); \
+	 done; rm -f "$$o"; \
+	 echo "-- sources without a timing -D: clock_gettime $$nd | -DAEC_STAGE_TIMING=1 $$n1 | AEC_NOW_US only: stamp $$ne, clock_gettime $$nec"; \
+	 test "$$n1" -gt 0 || { echo "FATAL: -DAEC_STAGE_TIMING=1 references no clock -- the default count cannot fail" >&2; exit 1; }; \
+	 test "$$nd" -eq 0 || { echo "FATAL: the sources reference clock_gettime without a timing -D (aec.h default)" >&2; exit 1; }; \
+	 test "$$ne" -gt 0 && test "$$nec" -eq 0 || { echo "FATAL: -DAEC_NOW_US alone does not time with the named stamp" >&2; exit 1; }; \
+	 echo "PASS: without a timing -D the sources reference no clock; AEC_NOW_US alone times with the named stamp"
 	@# Value-level half: WHERE the stamps sit, not just whether a clock is
 	@# linked. A counting stamp turns each window into the number of stamps it
 	@# spans, so a stage whose opening stamp went missing reports a different

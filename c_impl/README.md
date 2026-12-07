@@ -13,7 +13,7 @@ C implementation of the AEC algorithm. Top-level orchestration in
 make            # → bin/<backend>-<config-hash>/aec_wav (CLI binary)
 make lib        # → bin/<backend>-<config-hash>/libaec.a (static library)
 make SIMD=0     # force every optional SIMD path (including matched filter) to scalar
-make PROFILE=0  # build without the per-hop stage timing (on by default; aec_get_last_timing() then reads 0)
+make PROFILE=0  # build without the per-hop stage timing (on by default in this Makefile; aec_get_last_timing() then reads 0. Sources compiled without any timing flag, or with -DAEC_NOW_US=<fn> as the only one, follow aec.h: off, or on with that timer)
 make lib HEAP_API=1  # libaec.a whose header declares aec_create()/aec_destroy() instead of aec_get_mem_size()/aec_init()/aec_uninit() (default 0; the CLI is not built)
 make clean
 ```

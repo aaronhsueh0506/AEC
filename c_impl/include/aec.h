@@ -168,12 +168,17 @@ int aec_default_fft_size(int sample_rate);
  * filter excluding delay_us. linear_us: main adaptive filter. steering_us:
  * stationarity, coarse-error publish, double-talk analyzer, EPV, shadow_rise,
  * misadjustment estimator. res_us: post-filter/RES block. The five do not sum
- * to the call; fields are cleared at the start of each call. On by default; built with
- * -DAEC_STAGE_TIMING=0 every field reads 0. The stamp is CLOCK_MONOTONIC, or
- * -DAEC_NOW_US=<fn> returning microseconds. */
-/* Always defined so consumers can use #if AEC_STAGE_TIMING under -Wundef. */
+ * to the call; fields are cleared at the start of each call. Measured while
+ * AEC_STAGE_TIMING is 1; else every field reads 0 and the library reads no clock. */
+/* Always defined so consumers can use #if AEC_STAGE_TIMING under -Wundef; a unit that tests it compiles with the library
+ * build's value. An explicit -DAEC_STAGE_TIMING wins (1 alone: CLOCK_MONOTONIC); unset, it is 1 only when the build names a
+ * stamp (-DAEC_NOW_US=<fn> returning microseconds). */
 #ifndef AEC_STAGE_TIMING
+#ifdef AEC_NOW_US
 #define AEC_STAGE_TIMING 1
+#else
+#define AEC_STAGE_TIMING 0
+#endif
 #endif
 
 typedef struct AecStageTiming {
@@ -486,7 +491,7 @@ long aec_array_realign_warm_lane_count(const Aec* a);
 long aec_array_realign_soft_lane_count(const Aec* a);
 int  aec_array_matched_filter_count(const Aec* a);                    /* 1 in MATCHED, else 0 */
 int  aec_array_linear_aec_count(const Aec* a);                        /* 4; single-channel: 1 */
-/* Wall clock of the most recent hop in microseconds, diagnostic only; all 0 when built with -DAEC_STAGE_TIMING=0.
+/* Wall clock of the most recent hop in microseconds, diagnostic only; all 0 when AEC_STAGE_TIMING is 0.
  * aec_get_last_timing() reports the same record without fuse_us (res_us = lane_res_us). A call refused before the hop starts
  * (NULL argument, handle not ready, non-finite sample) leaves the record untouched; any other aec_process_linear() first
  * zeroes the four linear-stage fields;

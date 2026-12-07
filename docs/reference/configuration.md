@@ -131,8 +131,8 @@ typedef struct AecStageTiming {                 /* aec.h；各欄單位微秒 */
 void aec_get_last_timing(const Aec* a, AecStageTiming* out);
 ```
 
-最近一個 hop 內五個最大階段的 wall-clock 成本（微秒，預設用
-`CLOCK_MONOTONIC`）。純診斷：引擎自己不回讀，處理結果不受影響。`a` 為 `NULL`
+最近一個 hop 內五個最大階段的 wall-clock 成本（微秒；量測啟用時預設用
+`CLOCK_MONOTONIC`，見下方「預設值」）。純診斷：引擎自己不回讀，處理結果不受影響。`a` 為 `NULL`
 時把 `out` 清零而不是失敗；`out` 不得為 `NULL`。
 
 - `delay_us`：延遲估計與環形對齊——matched-filter bank、它周圍的 duty-cycle
@@ -158,14 +158,20 @@ EMA 與收斂偵測。要呈現完整分解的呼叫端得自己把餘額算出�
 每次 `aec_process*()` 在引數檢查之後清零，所以一個 hop 只會回報它真的跑到的階段；被引數檢查拒絕（NULL、已結束 handle、非有限樣本）的呼叫不動記錄。
 解析度是微秒，低於 1 µs 的階段會讀到 0。
 
-#### 預設開啟
+#### 預設值
 
-量測在預設建置就有（`aec.h` 的 `AEC_STAGE_TIMING` 預設 1；Makefile 的 `PROFILE` 預設 1，
-並把 `-DAEC_STAGE_TIMING=$(PROFILE)` 放進 `CFLAGS`）。每 hop 每實例七次 clock 讀取：
+`aec.h` 的 `AEC_STAGE_TIMING` 在建置沒有定義它時，定義了 `AEC_NOW_US` 就是 1，否則是 0。
+所以不帶任何計時旗標編譯 AEC 原始碼（目標平台 SDK 自己的 makefile 就是這樣）不量測：
+所有欄位讀 0，函式庫也不引用任何時鐘函式。原因：32-bit ARM 上，glibc 2.35 的 sysroot
+（64-bit `time_t`）會把 `clock_gettime` 綁到 `__clock_gettime64@GLIBC_2.34`，glibc 早於
+2.34 的板子會載入不了程式。
+
+本 repo 的 Makefile 另行處理：`PROFILE` 預設 1，並把 `-DAEC_STAGE_TIMING=$(PROFILE)`
+放進 `CFLAGS`，所以 `make` 建出來的函式庫預設量測。每 hop 每實例七次 clock 讀取：
 桌面主機上一次讀取約 19 ns，所以單聲道實例每 hop 約 0.13 µs（16 kHz／256 與 48 kHz／1024
 的 hop 成本約 15–45 µs，差異在量測雜訊內）；四麥克風陣列約三十次讀取。輸出逐位元不變。
 
-⚠ **要關掉就在建置函式庫時關**，五個欄位會每個 hop 都讀 0，archive 也不再引用 `clock_gettime`：
+⚠ **要關掉就在建置函式庫時關**（以 `make` 建置時），五個欄位會每個 hop 都讀 0，archive 也不再引用 `clock_gettime`：
 
 ```bash
 make PROFILE=0              # 等同在 CFLAGS 加 -DAEC_STAGE_TIMING=0
@@ -174,15 +180,18 @@ make PROFILE=0              # 等同在 CFLAGS 加 -DAEC_STAGE_TIMING=0
 不要用 `EXTRA_CFLAGS=-DAEC_STAGE_TIMING=0` 關閉：Makefile 已經帶了
 `-DAEC_STAGE_TIMING=$(PROFILE)`，兩個值不同會是重複定義。那個 0 就是呼叫端分辨
 「沒量」與「量了但很快」的唯一線索；消費端的 `#if AEC_STAGE_TIMING` 要用與函式庫
-相同的值（`aec.h` 預設 1，與預設建置一致）。
+相同的旗標（沒帶旗標時 `aec.h` 的預設是 0，與不帶旗標的函式庫一致）。
 
 `PROFILE` 折進 config hash（`CFG_SIG`），所以 `PROFILE=0` 與預設建置各有自己的
 `bin/<backend>-<hash>/`，不會互相交出過期的 object；`EXTRA_CFLAGS` 同樣折進去。
 
-#### 目標平台沒有 `CLOCK_MONOTONIC` 時
+#### 在目標平台上量測
 
 `clock_gettime(CLOCK_MONOTONIC, ...)` 是 POSIX 而非 C99，精簡 libc 的目標平台
-不一定有，預設建置會連結失敗。這種平台要嘛用 `make PROFILE=0` 關掉量測，要嘛換掉時鐘：
+不一定有；有的話，`-DAEC_STAGE_TIMING=1` 就用它，但只有板子的 libc 具備工具鏈所綁的
+符號版本時才載入得起來（原因見上）。這種平台要嘛不量測（`make PROFILE=0`，或 SDK
+建置不帶任何計時旗標），要嘛用目標平台自己的計時器：定義 `AEC_NOW_US` 即自行啟用量測，
+不必再加 `-DAEC_STAGE_TIMING=1`：
 
 ```bash
 make EXTRA_CFLAGS='-DAEC_NOW_US=board_timer_us -include my_timer.h'
