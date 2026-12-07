@@ -33,7 +33,7 @@ pre code{background:none;padding:0}
 
 <h2>概要</h2>
 <p><b>外部</b>＝呼叫端能設定的 <code>AecConfig</code> 12 個欄位，加上 <code>aec.h</code> 的公開函式；<b>內部</b>＝庫內部的 <code>AecTuning</code>，由 <code>aec_resolve()</code> 依 <code>(sample_rate, fft_size, n_mics, level)</code> 推導，呼叫端不能設定（見 <a href="aec_params_internal.html">內部參數</a>）。建議用法：<code>aec_config_from_level()</code> 取得完整設定，<b>只覆寫下表欄位</b>。出處只標檔名與符號名，不標行號。預設值是用本機建置的 <code>aec_config_from_level(&amp;cfg, AEC_LEVEL_BALANCED, rate)</code> 在 8000／16000／48000 逐欄印出核對的（三個取樣率只有 <code>fft_size</code> 不同：256／256／1024）；各旋鈕對音訊的效果見<a href="#effects">參數效果</a>。</p>
-<div class="note"><b>除 <code>level</code>（可用 <code>aec_set_level()</code> 在執行期改）之外，下表所有欄位都是「建立時決定」。</b>改了必須 <code>aec_destroy</code> 後重建，或重新 <code>aec_get_mem_size()</code> + <code>aec_init()</code>。<code>aec_create()</code>／<code>aec_init()</code> 複製設定，事後改手上那份無效；<code>Aec</code> 是不透明型別，沒有可改的內部設定。</div>
+<div class="note"><b>除 <code>level</code>（可用 <code>aec_set_level()</code> 在執行期改）之外，下表所有欄位都是「建立時決定」。</b>改了必須 <code>aec_uninit</code> 後重新 <code>aec_get_mem_size()</code> + <code>aec_init()</code>。<code>aec_init()</code> 複製設定，事後改手上那份無效；<code>Aec</code> 是不透明型別，沒有可改的內部設定。</div>
 
 <h2>1. 公開欄位（<code>AecConfig</code>，<code>sizeof</code> = 48 B）</h2>
 <div class="tblwrap"><table>
@@ -80,7 +80,7 @@ pre code{background:none;padding:0}
 </table></div>
 
 <h2 id="array">3a. 陣列實例（<code>n_mics = 4</code>）的規則</h2>
-<p>一次 <code>aec_init()</code>／<code>aec_create()</code> 建出四條 lane、共用 delay 估計器與對齊後 far、融合緩衝；beamformer 與合成由呼叫端提供。呼叫序列見 <a href="aec_usage.html">aec_usage</a> 範例 E。</p>
+<p>一次 <code>aec_init()</code> 建出四條 lane、共用 delay 估計器與對齊後 far、融合緩衝（一次 <code>aec_uninit()</code> 一併結束）；beamformer 與合成由呼叫端提供。呼叫序列見 <a href="aec_usage.html">aec_usage</a> 範例 E。</p>
 <div class="tblwrap"><table>
 <tr><th>項目</th><th>規則</th></tr>
 <tr><td><code>residual</code></td><td>必須是 <code>STATE</code>／<code>ESTIMATE</code>／<code>FULL</code>（<code>OFF</code> 被拒絕），<b>並改變 pool 大小</b>（16k/256：420,736／514,688／524,448 B，主機實測）</td></tr>
@@ -96,13 +96,13 @@ pre code{background:none;padding:0}
 <tr><th>函式</th><th>出處</th><th>參數與範圍</th><th>回傳</th></tr>
 <tr><td><code>aec_set_level(a, level)</code></td><td><code>aec.h</code></td><td>level 在 enum 內</td><td>0 或 -1（NULL／enum 外；-1 時什麼都沒寫）</td></tr>
 <tr><td><code>aec_apply_external_realign(a, delta_samples)</code></td><td><code>aec.h</code></td><td>delta = 新對齊 - 舊對齊（樣本）；僅單聲道 EXTERNAL_ALIGNED</td><td>1 = warm 平移；0 = 濾波器重置或 delta = 0；-1 = NULL、模式不對或陣列實例</td></tr>
-<tr><td><code>aec_reset(a)</code></td><td><code>aec.h</code></td><td>—</td><td>void；NULL 與已銷毀的 handle 為 no-op</td></tr>
+<tr><td><code>aec_reset(a)</code></td><td><code>aec.h</code></td><td>—</td><td>void；NULL 與已結束的 handle 為 no-op</td></tr>
 </table></div>
 
 <h2>5. 整合者實際會呼叫的公開函式</h2>
 <div class="tblwrap"><table>
 <tr><th>層級</th><th>函式</th><th>用途</th></tr>
-<tr><td><b>A. 最小必要</b></td><td><code>aec_config_from_level</code>、<code>aec_create</code>／<code>aec_get_mem_size</code>+<code>aec_init</code>、<code>aec_hop_size</code>、<code>aec_process</code>、<code>aec_reset</code>、<code>aec_destroy</code></td><td>建立、每 hop 處理、串流邊界、收尾</td></tr>
+<tr><td><b>A. 最小必要</b></td><td><code>aec_config_from_level</code>、<code>aec_get_mem_size</code>+<code>aec_init</code>、<code>aec_hop_size</code>、<code>aec_process</code>、<code>aec_reset</code>、<code>aec_uninit</code></td><td>建立、每 hop 處理、串流邊界、收尾</td></tr>
 <tr><td><b>B. 常用選用</b></td><td><code>aec_set_level</code>、<code>aec_level_name</code>、<code>aec_default_fft_size</code>、<code>aec_is_valid_sample_rate</code>、<code>aec_resolve_signal_grid</code>、<code>aec_get_mem_breakdown</code>、<code>aec_debug_status</code>、<code>aec_linear_is_cancelling</code>、<code>aec_apply_external_realign</code></td><td>建立前解析格點、記憶體預算顯示、每秒輪詢健康度、執行期強度</td></tr>
 <tr><td><b>C. 串鏈整合者</b></td><td><code>aec_process_linear</code>、<code>aec_process_residual</code>、<code>aec_get_residual</code>、<code>aec_get_linear</code>、<code>aec_apply_gain</code>／<code>aec_apply_cng</code>／<code>aec_apply_cng_spec</code>／<code>aec_apply_gain_spec</code>、<code>aec_post_reset_serial</code>、<code>aec_synthesis_window</code>（內部宣告在 <code>aec_internal.h</code>：<code>aec_process_linear_shared_far_from</code>、<code>aec_cng_fill</code>、<code>aec_level_floors</code>）</td><td>頻域 seam、時域對齊 seam、多 lane 共用遠端 FFT、舒適噪音填補、查 level 表</td></tr>
 <tr><td><b>C2. 陣列實例</b></td><td><code>aec_get_mem_requirements</code>／<code>aec_init_ex</code>、<code>aec_get_array</code>（<code>AecArrayView</code>）、<code>AecBeam</code>（<code>aec_process_residual</code> 的引數）、<code>aec_array_realign_warm_lane_count</code>／<code>aec_array_realign_soft_lane_count</code>、<code>aec_array_matched_filter_count</code>、<code>aec_array_linear_aec_count</code>、<code>aec_array_get_timing</code></td><td>四麥克風實例的建立、各 lane 檢視、診斷；beamformer 在函式庫外</td></tr>
@@ -112,7 +112,7 @@ pre code{background:none;padding:0}
 <p class="small"><code>include/</code> 只有一個 header：<code>aec.h</code>（對外 API，<code>Aec</code> 為不透明型別）；<code>aec_internal.h</code>（pipeline 用的庫內部介面）、<code>aec_balanced_config.h</code>（產生的表）與其餘內部標頭都在 <code>include/internal/</code>。<code>aec_process</code>／<code>aec_process_linear</code> + <code>aec_process_residual</code> 推進相同的內部 state，可在同一實例上逐 hop 交錯（函式庫自己的 OLA 尾巴與舒適噪音產生器只在 <code>aec_process</code>／<code>aec_apply_cng</code> 推進）。</p>
 
 <h2>6. 驗證規則（被拒絕的設定）</h2>
-<p class="small">驗證在 <code>aec_create</code>／<code>aec_get_mem_size</code>／<code>aec_get_mem_breakdown</code>／<code>aec_get_mem_requirements</code>／<code>aec_init</code> 內都會先跑；任一欄位不合法整組拒絕（create → NULL、get_mem_size → 0、init → NULL、breakdown／requirements 回負值並清零）。外部拿不到失敗原因；下表是公開欄位的規則。</p>
+<p class="small">驗證在 <code>aec_get_mem_size</code>／<code>aec_get_mem_breakdown</code>／<code>aec_get_mem_requirements</code>／<code>aec_init</code> 內都會先跑；任一欄位不合法整組拒絕（get_mem_size → 0、init → NULL、breakdown／requirements 回負值並清零）。外部拿不到失敗原因；下表是公開欄位的規則。</p>
 <div class="tblwrap"><table>
 <tr><th>類別</th><th>規則</th></tr>
 <tr><td>格點</td><td>(sample_rate, fft_size) 必須是 8k/256、16k/256、16k/512、48k/1024 之一；<code>fft_size = 0</code> 拒絕；歸零的結構（<code>sample_rate = 0</code>）也被拒絕</td></tr>
@@ -127,7 +127,7 @@ pre code{background:none;padding:0}
 <ul class="small">
 <li>輸入 float32、標稱 [-1, 1]；每次呼叫恰好 <code>aec_hop_size()</code> 個樣本，無長度參數。不做 clock drift 補償、不處理負延遲、不做 peak limiting（<code>out</code> 可能略超出 [-1, 1]）。</li>
 <li>單一實例非 thread-safe；不同實例彼此獨立。<code>AecResidualView</code>／<code>AecLinearView</code> 的指標在下一次 process／reset 後失效，不可修改、不可 free。</li>
-<li>NULL 與已銷毀 handle 的行為（本機逐項呼叫核對）：<code>aec_create</code>（cfg 為 NULL）、<code>aec_init</code>／<code>aec_init_ex</code> 回 NULL；<code>aec_get_mem_size</code> 回 0；<code>aec_destroy</code>／<code>aec_reset</code> 為 no-op；<code>aec_hop_size</code>、<code>aec_far_fft_real_compute_count</code>、<code>aec_linear_is_cancelling</code>、<code>aec_post_reset_serial</code> 回 0；<code>aec_set_level</code>、<code>aec_apply_external_realign</code> 回 -1；<code>aec_process</code>／<code>aec_process_linear</code>／<code>aec_process_residual</code>／<code>aec_apply_gain</code>／<code>aec_apply_cng</code>／<code>aec_get_residual</code>／<code>aec_get_linear</code>／<code>aec_get_array</code>／<code>aec_get_mem_breakdown</code> 回 <code>AEC_ERR_ARG</code>（-1），檢視結構除 <code>struct_size</code> 外清零；<code>aec_debug_status</code>、<code>aec_get_last_timing</code> 把 <code>*out</code> 清零（<code>out</code> 為 NULL 則直接返回）。</li>
+<li>NULL 與已結束 handle 的行為（本機逐項呼叫核對）：<code>aec_init</code>／<code>aec_init_ex</code>（cfg 為 NULL）回 NULL；<code>aec_get_mem_size</code> 回 0；<code>aec_uninit</code>／<code>aec_reset</code> 為 no-op；<code>aec_hop_size</code>、<code>aec_far_fft_real_compute_count</code>、<code>aec_linear_is_cancelling</code>、<code>aec_post_reset_serial</code> 回 0；<code>aec_set_level</code>、<code>aec_apply_external_realign</code> 回 -1；<code>aec_process</code>／<code>aec_process_linear</code>／<code>aec_process_residual</code>／<code>aec_apply_gain</code>／<code>aec_apply_cng</code>／<code>aec_get_residual</code>／<code>aec_get_linear</code>／<code>aec_get_array</code>／<code>aec_get_mem_breakdown</code> 回 <code>AEC_ERR_ARG</code>（-1），檢視結構除 <code>struct_size</code> 外清零；<code>aec_debug_status</code>、<code>aec_get_last_timing</code> 把 <code>*out</code> 清零（<code>out</code> 為 NULL 則直接返回）。</li>
 <li>pool 大小（本機 NE10 後端、balanced、MATCHED n = 5、<code>aec_get_mem_size</code>）：8k/256 210,864 B；16k/256 239,232 B；16k/512 351,088 B；48k/1024 774,000 B。調整量（16k/256）：<code>delay_num_filters</code> 5→1 -45,056 B；EXTERNAL_ALIGNED -62,352 B；FIXED 1600 -55,440 B；內部的 shadow filter 開關（只有測試鉤子能關）-27,888 B；內部的 live observer（預設關，只有測試鉤子能開）+38,768 B；單聲道的 <code>residual</code>／<code>enable_cng</code> 不影響（陣列實例的 pool 隨 <code>residual</code> 改變，見 §3a）。絕對值隨函式庫內部結構整批移動，<b>一律以 <code>aec_get_mem_size()</code> 為準</b>。</li>
 <li>建置：同時連結 <code>libaudio_common.a</code>（含一個 C++ 翻譯單元，用 C++ driver 連結）與 <code>-lm</code>；<code>-ffp-contract=off</code> 必須；<code>SIMD=0</code> 與 <code>SIMD=1</code> 的輸出不保證逐位元相同，同一組旗標下 heap 與 pool 才保證相同（<code>test_static_aec</code>）。</li>
 </ul>

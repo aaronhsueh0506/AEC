@@ -21,6 +21,7 @@
  *      measured at 1.3-1.5x the echo for 300+ hops. Pinned against an aec_reset() twin, whose trajectory the filter-only
  *      reset has to match without the twin's synthesis restart.
  */
+#define AUDIO_LIB_BUILD   /* test: both lifecycle sets are declared in a HEAP_API=1 build */
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -31,6 +32,7 @@
 #include "aec_white_box.h"
 #include "aec_test_tuning.h"
 #include "utility/simd_aec.h"
+#include "aec_test_new.h"
 
 #define SR   16000
 #define FFT  512
@@ -154,7 +156,7 @@ static Aec* make_external_ctx(int warm_transfer, int res_context)
     cfg.c.residual = res_context ? AEC_RESIDUAL_FULL : AEC_RESIDUAL_OFF;   /* output IS the linear residual */
     cfg.c.delay_mode = AEC_DELAY_EXTERNAL_ALIGNED;
     cfg.t.delay_acquire_warm_transfer = warm_transfer;
-    return aec_tcfg_create(&cfg);
+    return aec_tcfg_new(&cfg);
 }
 
 static Aec* make_external(int warm_transfer)
@@ -248,11 +250,11 @@ int main(void)
         Aec *matched = NULL;
         aec_config_from_level(&cfg, AEC_LEVEL_BALANCED, SR);
         cfg.fft_size = FFT;
-        rc = ((matched = aec_create(&cfg)) ? 0 : -1);
+        rc = ((matched = test_aec_new(&cfg)) ? 0 : -1);
         CHECK(rc == 0 &&
               aec_apply_external_realign(matched, D) == -1,
               "MATCHED mode is rejected");
-        aec_destroy(matched);
+        test_aec_free(matched);
     }
     rc = ((soft = make_external(0)) ? 0 : -1);          /* warm transfer disabled */
     CHECK(rc == 0, "soft instance: create");
@@ -301,7 +303,7 @@ int main(void)
         }
         CHECK(worst < 0.5f,
               "silent-gap warm realign keeps the residual under half the echo");
-        aec_destroy(gap);
+        test_aec_free(gap);
     }
 
     /* --- Row 6: the reset branch reconverges like an aec_reset() twin.
@@ -343,8 +345,8 @@ int main(void)
         snprintf(msg, sizeof msg,
                  "reset-trajectory settles at %.4f x echo (< 0.1)", worst);
         CHECK(worst < 0.1f, msg);
-        aec_destroy(sres);
-        aec_destroy(sref);
+        test_aec_free(sres);
+        test_aec_free(sref);
     }
 
     /* --- Row 7: the reset path leaves no coarse/leakage sustain evidence behind. Those counters accumulate evidence about the
@@ -378,13 +380,13 @@ int main(void)
                      k, ctr->leakage_div_sustained_counter, k);
             CHECK(ctr->leakage_div_sustained_counter <= k, msg);
         }
-        aec_destroy(ctr);
+        test_aec_free(ctr);
     }
 
-    aec_destroy(aec);
-    aec_destroy(twin);
-    aec_destroy(back);
-    aec_destroy(soft);
+    test_aec_free(aec);
+    test_aec_free(twin);
+    test_aec_free(back);
+    test_aec_free(soft);
     free(g_far_hist);
     if (g_failures) { fprintf(stderr, "%d failure(s)\n", g_failures); return 1; }
     printf("test_external_realign: ALL PASS\n");

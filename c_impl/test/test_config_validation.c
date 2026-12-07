@@ -4,7 +4,7 @@
  * asserts):
  *   - aec_get_mem_size(cfg)        -> 0
  *   - aec_init(mem, mem_size, cfg) -> NULL
- *   - aec_create(cfg)              -> NULL
+ *   - test_aec_new(cfg)              -> NULL
  * A bad INTERNAL tuning value reaches the same three paths through the aec_testing_* hooks (check_rejected_tuned).
  * plus the misaligned-pool-base guard in aec_init(), and a smoke test that the otherwise-valid 16 kHz balanced config
  * still works end to end.
@@ -20,6 +20,7 @@
  * Run:
  *   ./bin/test_config_validation
  */
+#define AUDIO_LIB_BUILD   /* test: both lifecycle sets are declared in a HEAP_API=1 build */
 #include "aec.h"
 #include "aec_white_box.h"
 #include "aec_test_tuning.h"
@@ -38,6 +39,7 @@
 #include <stdint.h>
 #include <limits.h>
 #include <math.h>
+#include "aec_test_new.h"
 
 static int g_fail = 0;
 static int g_pass = 0;
@@ -69,7 +71,7 @@ static void check_rejected(const char* what, const AecConfig* bad_cfg,
     snprintf(label, sizeof(label), "%s: aec_create() != 0", what);
     {
         Aec *a = NULL;
-        CHECK((a = aec_create(bad_cfg)) == NULL, label);
+        CHECK((a = test_aec_new(bad_cfg)) == NULL, label);
     }
 }
 
@@ -85,7 +87,7 @@ static void check_rejected_tuned(const char* what, const AecConfig* bad_cfg, con
     CHECK(aec_testing_init(aligned_mem, aligned_mem_sz, bad_cfg, bad_tun) == NULL, label);
 
     snprintf(label, sizeof(label), "%s: aec_testing_create() == NULL", what);
-    CHECK(aec_testing_create(bad_cfg, bad_tun) == NULL, label);
+    CHECK(test_aec_testing_new(bad_cfg, bad_tun) == NULL, label);
 
     snprintf(label, sizeof(label), "%s: aec_testing_tuning_valid() == 0 or the config is the fault", what);
     CHECK(aec_testing_tuning_valid(bad_tun, bad_cfg) == 0 || aec_get_mem_size(bad_cfg) == 0, label);
@@ -328,17 +330,17 @@ static void test_highpass_cutoff(void) {
                      "highpass sr=%d cutoff=%g (static): one hop of aec_process() runs",
                      good_hp[i].sr, (double)good_hp[i].cutoff);
             CHECK(1, what);
-            aec_destroy(a);
+            aec_uninit(a);
             free(mic); free(ref); free(out);
         }
         free(gmem);
 
         Aec *dyn = NULL;
-        int rc = ((dyn = aec_tcfg_create(&cfg)) ? 0 : -1);
+        int rc = ((dyn = aec_tcfg_new(&cfg)) ? 0 : -1);
         snprintf(what, sizeof(what), "highpass sr=%d cutoff=%g: aec_create() == 0",
                  good_hp[i].sr, (double)good_hp[i].cutoff);
         CHECK(rc == 0, what);
-        if (rc == 0) aec_destroy(dyn);
+        if (rc == 0) test_aec_free(dyn);
     }
 }
 
@@ -379,7 +381,7 @@ static void test_residual_mode_range_and_exposure(void) {
             cfg.residual = modes[m];
             Aec *a = NULL;
             char what[160];
-            int rc = ((a = aec_create(&cfg)) ? 0 : -1);
+            int rc = ((a = test_aec_new(&cfg)) ? 0 : -1);
             snprintf(what, sizeof(what), "residual=%s: aec_create() succeeds", names[m]);
             CHECK(rc == 0, what);
             if (rc != 0) continue;
@@ -407,7 +409,7 @@ static void test_residual_mode_range_and_exposure(void) {
                 CHECK((rv.res_gain != NULL) == (modes[m] == AEC_RESIDUAL_FULL) &&
                       (res_gain_of(a) != NULL) == (modes[m] == AEC_RESIDUAL_FULL), what);
             }
-            aec_destroy(a);
+            test_aec_free(a);
             free(mic); free(ref);
         }
     }
@@ -474,7 +476,7 @@ static void test_multi_rate_valid_smoke(void) {
             aec_process(a, mic, ref, out);
             snprintf(what, sizeof(what), "sr=%d (static): one hop of aec_process() runs", sr);
             CHECK(1, what);
-            aec_destroy(a);
+            aec_uninit(a);
             free(mic); free(ref); free(out);
         }
         free(mem);
@@ -483,7 +485,7 @@ static void test_multi_rate_valid_smoke(void) {
          * heap and pool share aec_carve (arena-fication), but this proves
          * the aec_create entry point independently accepts the rate. */
         Aec *dyn = NULL;
-        int rc = ((dyn = aec_create(&cfg)) ? 0 : -1);
+        int rc = ((dyn = test_aec_new(&cfg)) ? 0 : -1);
         snprintf(what, sizeof(what), "sr=%d (dynamic): aec_create() == 0", sr);
         CHECK(rc == 0, what);
         if (rc == 0) {
@@ -494,7 +496,7 @@ static void test_multi_rate_valid_smoke(void) {
             aec_process(dyn, mic, ref, out);
             snprintf(what, sizeof(what), "sr=%d (dynamic): one hop of aec_process() runs", sr);
             CHECK(1, what);
-            aec_destroy(dyn);
+            test_aec_free(dyn);
             free(mic); free(ref); free(out);
         }
     }
@@ -522,7 +524,7 @@ static void test_direct_init_rejects_bad_rate(void) {
         unsigned char* snapshot = (unsigned char*)malloc(pool_bytes);
         unsigned char* pool = raw ? (unsigned char*)
             (((uintptr_t)raw + 15u) & ~(uintptr_t)15u) : NULL;
-        FftHandle* shared_fft = fft_create(256);
+        FftHandle* shared_fft = test_fft_new(256);
 
         CHECK(raw != NULL && snapshot != NULL && shared_fft != NULL,
               "static direct-init guard test setup");
@@ -583,14 +585,12 @@ static void test_direct_init_rejects_bad_rate(void) {
                                      0.3f, 1e-6f, 128, 0, 16000,
                                      shared_fft) == 0,
                   "pbfdaf_init_static(sample_rate=16000) == 0 (guard is not blanket)");
-            pbfdaf_free(&f);
             CHECK(pbfdkf_init_static(&k, pool, kf_bytes, 256, 4,
                                      0.3f, 1e-6f, 128, 16000,
                                      shared_fft) == 0,
                   "pbfdkf_init_static(sample_rate=16000) == 0 (guard is not blanket)");
-            pbfdkf_free(&k);
         }
-        if (shared_fft) fft_destroy(shared_fft);
+        if (shared_fft) test_fft_free(shared_fft);
         free(snapshot);
         free(raw);
     }
@@ -707,14 +707,14 @@ static void test_signal_grid_resolver(void) {
                 CHECK(wrote_all && out[hop] == -12345.0f, label);
                 free(mic); free(ref); free(out);
             }
-            aec_destroy(pa);
+            aec_uninit(pa);
         }
         free(pool);
 
         /* Same grid, other construction path -- and the SAME byte total. */
         Aec *dyn = NULL;
         snprintf(label, sizeof(label), "%s: aec_create() == 0", grids[i].tag);
-        CHECK((dyn = aec_create(&cfg)) != NULL, label);
+        CHECK((dyn = test_aec_new(&cfg)) != NULL, label);
         snprintf(label, sizeof(label),
                  "%s: create sees the same grid as get_mem_size/init",
                  grids[i].tag);
@@ -722,7 +722,7 @@ static void test_signal_grid_resolver(void) {
               dyn->hop_size == g.hop_size && dyn->n_freqs == g.n_freqs, label);
         CHECK(aec_get_mem_size(&dyn->cfg) == need,
               "grid lockstep: the instance's own config re-sizes identically");
-        aec_destroy(dyn);
+        test_aec_free(dyn);
     }
 
     /* NO GUESSING: fft_size == 0 never resolves and is rejected everywhere. */
@@ -957,7 +957,7 @@ static void test_delay_mode_illegal_combinations(void) {
             CHECK(need > 0, label);
             Aec *a = NULL;
             snprintf(label, sizeof(label), "%s: aec_create() == 0", ok[i].tag);
-            CHECK((a = aec_create(&c)) != NULL, label);
+            CHECK((a = test_aec_new(&c)) != NULL, label);
             snprintf(label, sizeof(label), "%s: instance keeps the mode",
                      ok[i].tag);
             CHECK(a->cfg.delay_mode == ok[i].m, label);
@@ -981,7 +981,7 @@ static void test_delay_mode_illegal_combinations(void) {
                          ok[i].fixed + a->hop_size);
                 CHECK(a->ref_ring_size == ok[i].fixed + a->hop_size, label);
             }
-            aec_destroy(a);
+            test_aec_free(a);
             /* Same config through the caller-pool path. */
             void* pool = aec_test_pool_alloc(need);
             snprintf(label, sizeof(label), "%s: aec_init() != NULL", ok[i].tag);
@@ -994,7 +994,7 @@ static void test_delay_mode_illegal_combinations(void) {
                       pa->has_delay == (ok[i].m == AEC_DELAY_MATCHED) &&
                       (pa->ref_ring != NULL) ==
                           (ok[i].m != AEC_DELAY_EXTERNAL_ALIGNED), label);
-                aec_destroy(pa);
+                aec_uninit(pa);
             }
             free(pool);
         }

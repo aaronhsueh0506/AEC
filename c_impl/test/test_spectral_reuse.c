@@ -1,4 +1,5 @@
 /* Exact paired far-spectrum/magnitude reuse, including silent and reset hops. */
+#define AUDIO_LIB_BUILD   /* test: both lifecycle sets are declared in a HEAP_API=1 build */
 #include "aec.h"
 #include "aec_white_box.h"
 #include "aec_test_tuning.h"
@@ -9,6 +10,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "aec_test_new.h"
 
 static int failures;
 static unsigned long checks;
@@ -79,7 +81,7 @@ static void hop_local(Aec *a, const float *mic, const float *far) {
 }
 
 static Aec *new_aec(const AecTestCfg *cfg) {
-    Aec *a = aec_tcfg_create(cfg);
+    Aec *a = aec_tcfg_new(cfg);
     if (!a) exit(2);
     ++checks;
     if (((uintptr_t)a->heap_arena & 15u) != 0u) {
@@ -90,7 +92,7 @@ static Aec *new_aec(const AecTestCfg *cfg) {
 }
 
 static void free_aec(Aec *a) {
-    aec_destroy(a);
+    test_aec_free(a);
 }
 
 static void run_grid(int sr, int fft, int shadow) {
@@ -164,7 +166,7 @@ static void run_grid(int sr, int fft, int shadow) {
 
 static void test_error_cache_validity(void) {
     PBFDKF p;
-    FftHandle *fft = fft_create(256);
+    FftHandle *fft = test_fft_new(256);
     size_t pool_bytes = pbfdkf_get_mem_size(256, 4, 128);
     void *pool = aec_test_pool_alloc(pool_bytes);
     if (!fft || !pool ||
@@ -202,8 +204,8 @@ static void test_error_cache_validity(void) {
     valid = pbfdkf_process_with_far_cmag2(&p, near, far, NULL, 0.0f, out, NULL);
     ++checks; if (valid) ++failures;
     same(saved, p.e2_ref_scratch, (size_t)p.base.n_freqs * sizeof(float), "silent_cache_unchanged");
-    free(saved); free(fresh); pbfdkf_free(&p);
-    fft_destroy(fft); free(pool);
+    free(saved); free(fresh);
+    test_fft_free(fft); free(pool);
 }
 
 int main(void) {

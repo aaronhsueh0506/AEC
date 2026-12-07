@@ -40,6 +40,7 @@
  * Run:  ./bin/test_duty_census
  * Also wired into the Makefile: `make test-duty-census`.
  */
+#define AUDIO_LIB_BUILD   /* test: both lifecycle sets are declared in a HEAP_API=1 build */
 #include "aec.h"
 #include "aec_pool_test_util.h"
 #include "aec_test_tuning.h"
@@ -47,6 +48,7 @@
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
+#include "aec_test_new.h"
 
 static int g_fail = 0;
 static int g_pass = 0;
@@ -124,7 +126,7 @@ static int run_case(AecDelayMode mode, int fixed_delay_samples, int hops,
     cfg.t.delay_est_period_s = 0.5f;
     cfg.c.delay_mode = mode;
     if (mode == AEC_DELAY_FIXED) cfg.c.fixed_delay_samples = fixed_delay_samples;
-    if ((aec = aec_tcfg_create(&cfg)) == NULL) return -1;
+    if ((aec = aec_tcfg_new(&cfg)) == NULL) return -1;
 
     for (i = 0; i < hops; ++i)
         aec_process(aec, &g_near[i * HOP], &g_far[i * HOP], g_out);
@@ -133,7 +135,7 @@ static int run_case(AecDelayMode mode, int fixed_delay_samples, int hops,
     *total = st.duty_hops_total;
     *run   = st.duty_hops_run;
     *conf  = st.delay_confidence;
-    aec_destroy(aec);
+    test_aec_free(aec);
     return 0;
 }
 
@@ -235,7 +237,7 @@ int main(void) {
         int i;
 
         aec_config_from_level(&cfg, AEC_LEVEL_BALANCED, SR);
-        if ((aec = aec_create(&cfg)) == NULL) {
+        if ((aec = test_aec_new(&cfg)) == NULL) {
             printf("FAIL: aec_create (reset case)\n");
             return 1;
         }
@@ -256,7 +258,7 @@ int main(void) {
         aec_debug_status(aec, &st);
         CHECK(st.duty_hops_total == 10,
               "census resumes counting after reset");
-        aec_destroy(aec);
+        test_aec_free(aec);
     }
 
     /* ---- 7: the ERLE watchdog leaks the RETIMED amount, on the audio path.
@@ -274,7 +276,7 @@ int main(void) {
         int i, leak_hops = 0, mismatches = 0;
 
         aec_config_from_level(&cfg, AEC_LEVEL_BALANCED, SR);
-        if ((aec = aec_create(&cfg)) == NULL) {
+        if ((aec = test_aec_new(&cfg)) == NULL) {
             printf("FAIL: aec_create (watchdog leak case)\n");
             return 1;
         }
@@ -316,7 +318,7 @@ int main(void) {
                  "the decay branch was actually exercised (%d leak hops > 0)",
                  leak_hops);
         CHECK(leak_hops > 0, msg);
-        aec_destroy(aec);
+        test_aec_free(aec);
     }
 
     /* 8a. Gate stepping, pinned to hold_hops and period_hops. */

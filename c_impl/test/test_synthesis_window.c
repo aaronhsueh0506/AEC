@@ -11,6 +11,7 @@
  *   2. A NULL instance, NULL window or NULL length is refused with -1 and leaves the outputs untouched.
  *
  * Build and run: `make test-synthesis-window` (from c_impl/). */
+#define AUDIO_LIB_BUILD   /* test: both lifecycle sets are declared in a HEAP_API=1 build */
 #include "aec.h"
 #include "aec_test_tuning.h"
 #include "aec_balanced_config.h"
@@ -21,6 +22,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "aec_test_new.h"
 
 static int g_fail = 0;
 static int g_pass = 0;
@@ -53,8 +55,8 @@ static void check_grid(int sr, int fft, int shadow) {
     aec_testing_tuning_defaults(&tn, &cfg);
     tn.enable_shadow = shadow;
     CHECK(rd != NULL && ref != NULL, "%d/%d: rate row and reference window exist", sr, fft);
-    CHECK((a = aec_testing_create(&cfg, &tn)) != NULL, "%d/%d shadow=%d: create", sr, fft, shadow);
-    if (!rd || !ref || !a) { if (a) aec_destroy(a); return; }
+    CHECK((a = test_aec_testing_new(&cfg, &tn)) != NULL, "%d/%d shadow=%d: create", sr, fft, shadow);
+    if (!rd || !ref || !a) { if (a) test_aec_free(a); return; }
 
     CHECK(aec_synthesis_window(a, &w, &n) == 0, "%d/%d: accessor succeeds", sr, fft);
     CHECK(n == fft && n == rd->synth_window_len, "%d/%d: length %d == fft_size %d == row length %d", sr, fft, n, fft,
@@ -90,7 +92,7 @@ static void check_grid(int sr, int fft, int shadow) {
         w2 = NULL; n2 = 0;
         CHECK(aec_synthesis_window(a, &w2, &n2) == 0 && w2 == w && n2 == n, "%d/%d: stable across aec_reset", sr, fft);
     }
-    aec_destroy(a);
+    test_aec_free(a);
 }
 
 /* Every residual mode of a single channel keeps its window (the pool carves it whatever the mode), and the 4-mic array
@@ -119,13 +121,13 @@ static void check_modes_and_array(void) {
                 cfg.delay_mode = AEC_DELAY_EXTERNAL_ALIGNED;
                 cfg.fixed_delay_samples = -1;
             }
-            a = aec_create(&cfg);
+            a = test_aec_new(&cfg);
             CHECK(a != NULL && ref != NULL, "%d/%d %s: create", grids[g][0], grids[g][1], m < 4 ? "mode" : "array");
             if (!a) continue;
             CHECK(aec_synthesis_window(a, &w, &n) == 0 && n == grids[g][1] && ref &&
                   memcmp(w, ref->window, (size_t)n * sizeof(float)) == 0,
                   "%d/%d %s %d: window equals the reference", grids[g][0], grids[g][1], m < 4 ? "mode" : "array", m);
-            aec_destroy(a);   /* w is dead from here */
+            test_aec_free(a);   /* w is dead from here */
         }
     }
 }
@@ -156,7 +158,7 @@ static void check_refusal(void) {
     int n = -12345;
     aec_config_from_level(&cfg, AEC_LEVEL_BALANCED, 16000);
     cfg.fft_size = 512;
-    CHECK((a = aec_create(&cfg)) != NULL, "refusal: create");
+    CHECK((a = test_aec_new(&cfg)) != NULL, "refusal: create");
     CHECK(aec_synthesis_window(NULL, &w, &n) == -1, "NULL instance refused");
     CHECK(w == sentinel_w && n == -12345, "NULL instance leaves outputs untouched");
     CHECK(aec_synthesis_window(a, NULL, &n) == -1, "NULL window out refused");
@@ -164,7 +166,7 @@ static void check_refusal(void) {
     CHECK(aec_synthesis_window(a, &w, NULL) == -1, "NULL length out refused");
     CHECK(w == sentinel_w, "NULL length out leaves window untouched");
     CHECK(aec_synthesis_window(NULL, NULL, NULL) == -1, "all NULL refused");
-    aec_destroy(a);
+    test_aec_free(a);
 }
 
 int main(void) {

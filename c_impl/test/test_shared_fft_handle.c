@@ -1,13 +1,13 @@
 /* test_shared_fft_handle.c -- shared-FFT-handle regression test.
  *
- * aec_create()/aec_init() share exactly ONE FftHandle across the sub-modules (main_filter.base.fft, shadow_filter.fft,
- * post_fft), all at the same fft_size: aec_carve() constructs it once and hands the same pointer to
- * pbfdkf_init_static()/pbfdaf_init_static() via their required `shared_fft` parameter; pbfdaf_free()'s static-path branch
- * does not destroy it (ownership stays with post_fft, torn down once by aec_destroy()). This test proves:
+ * An instance shares exactly ONE FftHandle across the sub-modules (main_filter.base.fft, shadow_filter.fft, post_fft), all at
+ * the same fft_size: aec_carve() constructs it once in the instance's block and hands the same pointer to
+ * pbfdkf_init_static()/pbfdaf_init_static() via their required `shared_fft` parameter. This test proves:
  *   1. All three FftHandle pointers on a live instance are the exact SAME address, not merely equal-sized objects, across
  *      the 3 contracted grids x shadow on/off. Per-sub-module private handles would fail it immediately.
  *   2. The shared identity survives aec_reset() (reset clears state, never re-carves the pool/arena).
- *   3. Both aec_create() (heap arena) and aec_init() (caller pool) share the handle.
+ *   3. Both the build's own construction (aec_tcfg_new: aec_init in its own block, aec_create with HEAP_API=1) and
+ *      aec_init() in a caller pool share the handle.
  *   4. Audio is identical with and without sharing, so only the pointer identity can pin the ownership invariant; the
  *      byte-equal aec_wav render gate covers the audio side.
  *
@@ -23,12 +23,14 @@
  *   ./bin/test_shared_fft_handle
  * Also wired into the Makefile: `make test-shared-fft-handle`.
  */
+#define AUDIO_LIB_BUILD   /* test: both lifecycle sets are declared in a HEAP_API=1 build */
 #include "aec.h"
 #include "aec_white_box.h"
 #include "aec_test_tuning.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "aec_test_new.h"
 
 static int g_fail = 0;
 static int g_pass = 0;
@@ -53,7 +55,7 @@ static void check_shared_identity(const Aec* a, int enable_shadow, const char* l
     }
 }
 
-/* aec_create() (heap arena) path, across the 3 contracted grids (see pipelines/README.md "Parameter
+/* The build's construction (aec_tcfg_new), across the 3 contracted grids (see pipelines/README.md "Parameter
  * Alignment") x shadow on/off. */
 static void test_shared_identity_heap(int sample_rate, int fft_size, int enable_shadow) {
     AecTestCfg cfg;
@@ -65,8 +67,8 @@ static void test_shared_identity_heap(int sample_rate, int fft_size, int enable_
     char label[128];
     snprintf(label, sizeof(label), "heap sr=%d/fft=%d/shadow=%d", sample_rate, cfg.c.fft_size, enable_shadow);
     char msg[192];
-    snprintf(msg, sizeof(msg), "%s: aec_create()", label);
-    CHECK((a = aec_tcfg_create(&cfg)) != NULL, msg);
+    snprintf(msg, sizeof(msg), "%s: aec_tcfg_new()", label);
+    CHECK((a = aec_tcfg_new(&cfg)) != NULL, msg);
 
     check_shared_identity(a, enable_shadow, label);
 
@@ -90,11 +92,10 @@ static void test_shared_identity_heap(int sample_rate, int fft_size, int enable_
         CHECK(a->shadow_filter.fft == a->post_fft, msg);
     }
 
-    aec_destroy(a);
+    test_aec_free(a);
 }
 
-/* aec_init() (caller-owned pool) path -- the sharing is not an accident of
- * the heap-arena construction path only. */
+/* aec_init() in a caller-owned pool. */
 static void test_shared_identity_static(int sample_rate, int fft_size, int enable_shadow) {
     AecTestCfg cfg;
     aec_tcfg_from_level(&cfg, AEC_LEVEL_BALANCED, sample_rate);
@@ -123,7 +124,7 @@ static void test_shared_identity_static(int sample_rate, int fft_size, int enabl
 
     check_shared_identity(a, enable_shadow, label);
 
-    aec_destroy(a);   /* genuine no-op on the pool path except the NE10
+    aec_uninit(a);   /* genuine no-op on the pool path except the NE10
                         * twiddle-config teardown; caller still owns `pool`. */
     free(pool);
 }

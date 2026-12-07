@@ -10,6 +10,7 @@
 #error "test_aec_array_flow.c requires -DAEC_TESTING (make test-aec-array-flow)"
 #endif
 
+#define AUDIO_LIB_BUILD   /* test: both lifecycle sets are declared in a HEAP_API=1 build */
 #include "aec.h"
 #include "aec_internal.h"
 #include "aec_test_tuning.h"
@@ -26,6 +27,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include "aec_test_new.h"
 
 static int failures = 0;
 static int passes = 0;
@@ -169,12 +171,12 @@ static int lane_config_for(const AfConfig* c, AecTestCfg* lane) {
 static Af* af_test_create(const AfConfig* c) {
     AecTestCfg a;
     af_to_aec(c, &a);
-    return aec_tcfg_create(&a);
+    return aec_tcfg_new(&a);
 }
 
 static void af_test_destroy(Af* p) {
     if (!p) return;
-    aec_destroy(p);
+    test_aec_free(p);
 }
 
 static int af_n_freqs(const Af* p) { return aec_hop_size(p) + 1; }
@@ -3356,7 +3358,7 @@ static int ref_lanes_init(RefLanes* r, const AfConfig* c) {
 static void ref_lanes_free(RefLanes* r) {
     int ch;
     for (ch = 0; ch < AF_CHANNELS; ++ch) {
-        if (r->lane[ch]) aec_destroy(r->lane[ch]);
+        if (r->lane[ch]) aec_uninit(r->lane[ch]);
         free(r->pool[ch]);
     }
     free(r->mic);
@@ -3504,12 +3506,12 @@ static void test_create_heap_path(void) {
         AecTestCfg bad = ac;
         Aec *tmp = NULL;
         bad.c.capture_proxy_channel = 9;
-        CHECK((tmp = aec_tcfg_create(&bad)) == NULL && (tmp = aec_create(NULL)) == NULL &&
+        CHECK((tmp = aec_tcfg_new(&bad)) == NULL && (tmp = test_aec_new(NULL)) == NULL &&
                   aec_tcfg_init(pool, (size_t)req.bytes, &bad) == NULL,
               "create: refused configs or NULL give no handle");
     }
     af_test_destroy(heap);
-    if (pooled) aec_destroy(pooled);
+    if (pooled) aec_uninit(pooled);
     free(pool);
 }
 
@@ -3859,7 +3861,7 @@ static void test_pre_frame_wola_identity(int sample_rate, int fft_size) {
 
     cfg.fft_size = fft_size;
     pipeline = af_test_create(&cfg);
-    if (pipeline) fft = fft_create(fft_size);
+    if (pipeline) fft = test_fft_new(fft_size);
     CHECK(pipeline != NULL && fft != NULL,
           "4ch WOLA identity instances create");
     if (!pipeline || !fft) goto cleanup;
@@ -3967,7 +3969,7 @@ cleanup:
     free(out);
     free(ref);
     free(microphones);
-    fft_destroy(fft);
+    test_fft_free(fft);
     af_test_destroy(pipeline);
 }
 
@@ -4055,11 +4057,11 @@ static void test_unit_weight_matches_full_mode(int sample_rate, int fft_size, in
     if (twin_ok) {
         lane.c.residual = AEC_RESIDUAL_FULL;       /* the full-mode twin of lane 0: aec_process() applies its own gain */
         lane.c.enable_cng = cng;
-        twin_ok = (twin = aec_tcfg_create(&lane)) != NULL;
+        twin_ok = (twin = aec_tcfg_new(&lane)) != NULL;
     }
     if (!twin_ok || guard_scene_make(&sc, sample_rate, af_hop_size(p), 10) != 0) {
         CHECK(0, "full-mode twin: flow, twin and scene build");
-        aec_destroy(twin);
+        test_aec_free(twin);
         af_test_destroy(p);
         guard_scene_free(&sc);
         return;
@@ -4126,7 +4128,7 @@ static void test_unit_weight_matches_full_mode(int sample_rate, int fft_size, in
     oracle_synth_free(&m_e);
     oracle_synth_free(&m_serial);
     oracle_synth_free(&m_seed);
-    aec_destroy(twin);
+    test_aec_free(twin);
     free(w);
     free(out_twin);
     free(out);
@@ -4207,7 +4209,7 @@ static void test_delay_request_rules(void) {
             if (!rows[r].accept)
                 for (i = 0; i < (size_t)host_req.bytes; ++i)
                     if (pool[i] != 0xa5) { refused_untouched = 0; break; }
-            if (p) aec_destroy(p);
+            if (p) aec_uninit(p);
         }
         if (got_mem != want || got_create != want || got_init != want) {
             printf("  delay row %d (sr %d mode %d filters %d fixed %d): mem %d create %d init %d, want %d\n", r,
@@ -4804,7 +4806,7 @@ static void test_standalone_gain_stage_matches_array(int sr, int fft, AecLevel l
     snprintf(label, sizeof label, "standalone gain stage %d/%d: a stage at level %d differs from the array's on %ld hops, so the comparison can fail",
              sr, fft, (int)other, hops_other_differs);
     CHECK(hops_other_differs > 0, label);
-    aec_destroy(a);
+    aec_uninit(a);
     free(w); free(mem); free(std_mem); free(other_mem);
 }
 

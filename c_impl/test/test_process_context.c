@@ -31,6 +31,7 @@
  *   ./bin/test_process_context
  * Also wired into the Makefile: `make test-process-context`.
  */
+#define AUDIO_LIB_BUILD   /* test: both lifecycle sets are declared in a HEAP_API=1 build */
 #include "aec.h"
 #include "aec_view_internal.h"
 #include "aec_white_box.h"
@@ -40,6 +41,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "aec_test_new.h"
 
 static int g_fail = 0;
 static int g_pass = 0;
@@ -103,12 +105,12 @@ static void test_entry_points_may_be_freely_interleaved(void) {
     split_config(&cfg, 16000, AEC_RESIDUAL_FULL);
 
     Aec *ref_inst = NULL, *mixed = NULL;
-    CHECK((ref_inst = aec_create(&cfg)) != NULL, "free-mixing test: aec_create(reference instance)");
-    CHECK((mixed = aec_create(&cfg)) != NULL, "free-mixing test: aec_create(interleaved instance)");
+    CHECK((ref_inst = test_aec_new(&cfg)) != NULL, "free-mixing test: test_aec_new(reference instance)");
+    CHECK((mixed = test_aec_new(&cfg)) != NULL, "free-mixing test: test_aec_new(interleaved instance)");
 
     int hop = aec_hop_size(ref_inst);
     CHECK(hop > 0 && hop <= 4096, "free-mixing test: valid hop size");
-    if (hop <= 0 || hop > 4096) { aec_destroy(ref_inst); aec_destroy(mixed); return; }
+    if (hop <= 0 || hop > 4096) { test_aec_free(ref_inst); test_aec_free(mixed); return; }
 
     float mic[4096], ref[4096], out_ref[4096], out_mixed[4096];
     int mismatches = 0, compared = 0, saw_overshoot = 0;
@@ -159,8 +161,8 @@ static void test_entry_points_may_be_freely_interleaved(void) {
           "free-mixing test: the signal actually reached the regime in which a stage would act "
           "(output peak above mic peak), so a re-introduced entry-point-specific stage would have been caught");
 
-    aec_destroy(ref_inst);
-    aec_destroy(mixed);
+    test_aec_free(ref_inst);
+    test_aec_free(mixed);
 }
 
 /* The same property where `out` IS comparable: below AEC_RESIDUAL_FULL the library applies and synthesizes nothing, so
@@ -174,10 +176,10 @@ static void test_entry_points_interleave_below_full(AecResidualMode mode) {
     Aec *ref_inst = NULL, *mixed = NULL;
     char label[160];
     snprintf(label, sizeof(label), "interleave mode=%d: aec_create", (int)mode);
-    CHECK((ref_inst = aec_create(&cfg)) != NULL && (mixed = aec_create(&cfg)) != NULL, label);
+    CHECK((ref_inst = test_aec_new(&cfg)) != NULL && (mixed = test_aec_new(&cfg)) != NULL, label);
 
     int hop = aec_hop_size(ref_inst);
-    if (hop <= 0 || hop > 4096) { aec_destroy(ref_inst); aec_destroy(mixed); return; }
+    if (hop <= 0 || hop > 4096) { test_aec_free(ref_inst); test_aec_free(mixed); return; }
 
     float mic[4096], ref[4096], out_ref[4096], out_mixed[4096];
     int out_mismatch = 0, view_mismatch = 0, out_compared = 0;
@@ -213,8 +215,8 @@ static void test_entry_points_interleave_below_full(AecResidualMode mode) {
     snprintf(label, sizeof(label), "interleave mode=%d: views bit-identical on every hop", (int)mode);
     CHECK(view_mismatch == 0, label);
 
-    aec_destroy(ref_inst);
-    aec_destroy(mixed);
+    test_aec_free(ref_inst);
+    test_aec_free(mixed);
 }
 
 /* Two separately constructed, identically configured, identically fed instances, one driven exclusively by aec_process()
@@ -232,15 +234,15 @@ static void test_split_matches_full_process(
 
     Aec *via_full = NULL, *via_split = NULL;
     char label[160];
-    snprintf(label, sizeof(label), "split-parity sr=%d/fft=%d/shadow=%d/mode=%d: aec_create(via_full)",
+    snprintf(label, sizeof(label), "split-parity sr=%d/fft=%d/shadow=%d/mode=%d: test_aec_new(via_full)",
              sample_rate, cfg.fft_size, enable_shadow, (int)mode);
-    CHECK((via_full = aec_testing_create(&cfg, &tn)) != NULL, label);
-    snprintf(label, sizeof(label), "split-parity sr=%d/fft=%d/shadow=%d/mode=%d: aec_create(via_split)",
+    CHECK((via_full = test_aec_testing_new(&cfg, &tn)) != NULL, label);
+    snprintf(label, sizeof(label), "split-parity sr=%d/fft=%d/shadow=%d/mode=%d: test_aec_new(via_split)",
              sample_rate, cfg.fft_size, enable_shadow, (int)mode);
-    CHECK((via_split = aec_testing_create(&cfg, &tn)) != NULL, label);
+    CHECK((via_split = test_aec_testing_new(&cfg, &tn)) != NULL, label);
 
     int hop = aec_hop_size(via_full);
-    if (hop <= 0 || hop > 4096) { aec_destroy(via_full); aec_destroy(via_split); return; }
+    if (hop <= 0 || hop > 4096) { test_aec_free(via_full); test_aec_free(via_split); return; }
 
     float mic[4096], ref[4096], out[4096];
     g_rng_state = 0x51DEC0DEu;
@@ -318,8 +320,8 @@ static void test_split_matches_full_process(
              sample_rate, cfg.fft_size, enable_shadow, (int)mode);
     CHECK(res_gain_null_as_expected, label);
 
-    aec_destroy(via_full);
-    aec_destroy(via_split);
+    test_aec_free(via_full);
+    test_aec_free(via_split);
 }
 
 /* AEC_RESIDUAL_STATE skips the residual-echo half of the post block (R^2, comfort noise,
@@ -341,15 +343,15 @@ static void test_state_mode_matches_full(
 
     Aec *full = NULL, *lin = NULL;
     char label[160];
-    snprintf(label, sizeof(label), "state-mode sr=%d/fft=%d/shadow=%d/base=%d: aec_create(base)",
+    snprintf(label, sizeof(label), "state-mode sr=%d/fft=%d/shadow=%d/base=%d: test_aec_new(base)",
              sample_rate, cfg_full.fft_size, enable_shadow, (int)base_mode);
-    CHECK((full = aec_testing_create(&cfg_full, &tn)) != NULL, label);
-    snprintf(label, sizeof(label), "state-mode sr=%d/fft=%d/shadow=%d/base=%d: aec_create(STATE)",
+    CHECK((full = test_aec_testing_new(&cfg_full, &tn)) != NULL, label);
+    snprintf(label, sizeof(label), "state-mode sr=%d/fft=%d/shadow=%d/base=%d: test_aec_new(STATE)",
              sample_rate, cfg_full.fft_size, enable_shadow, (int)base_mode);
-    CHECK((lin = aec_testing_create(&cfg_lin, &tn)) != NULL, label);
+    CHECK((lin = test_aec_testing_new(&cfg_lin, &tn)) != NULL, label);
 
     int hop = aec_hop_size(full);
-    if (hop <= 0 || hop > 1024) { aec_destroy(full); aec_destroy(lin); return; }
+    if (hop <= 0 || hop > 1024) { test_aec_free(full); test_aec_free(lin); return; }
 
     enum { HOPS = 600, DELAY_HOPS = 3 };
     static float far_hist[DELAY_HOPS + 1][1024];
@@ -419,8 +421,8 @@ static void test_state_mode_matches_full(
              sample_rate, cfg_full.fft_size, enable_shadow, (int)base_mode);
     CHECK(usable_seen[0] && usable_seen[1], label);
 
-    aec_destroy(full);
-    aec_destroy(lin);
+    test_aec_free(full);
+    test_aec_free(lin);
 }
 
 /* The split pair must also work correctly across a reset (state fully re-zeroed, next hop behaves like a fresh
@@ -430,9 +432,9 @@ static void test_split_survives_reset(void) {
     split_config(&cfg, 16000, AEC_RESIDUAL_FULL);
 
     Aec *a = NULL;
-    CHECK((a = aec_create(&cfg)) != NULL, "reset test: aec_create()");
+    CHECK((a = test_aec_new(&cfg)) != NULL, "reset test: aec_create()");
     int hop = aec_hop_size(a);
-    if (hop <= 0 || hop > 4096) { aec_destroy(a); return; }
+    if (hop <= 0 || hop > 4096) { test_aec_free(a); return; }
 
     float mic[4096], ref[4096];
     g_rng_state = 0x8ACE0001u;
@@ -451,7 +453,7 @@ static void test_split_survives_reset(void) {
     }
     CHECK(a->frame_count == 5, "reset test: the split pair runs cleanly post-reset");
 
-    aec_destroy(a);
+    test_aec_free(a);
 }
 
 int main(void) {

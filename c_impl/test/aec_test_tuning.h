@@ -6,6 +6,7 @@
 #define AEC_TEST_TUNING_H
 
 #include "aec_pool_test_util.h"
+#include "aec_test_new.h"
 #include "aec_test_hooks.h"
 #include "aec_tuning.h"
 
@@ -35,8 +36,19 @@ static inline int aec_tcfg_mem_requirements(const AecTestCfg* x, AecMemReq* out)
     return aec_testing_get_mem_requirements(&x->c, &x->t, out);
 }
 
-static inline Aec* aec_tcfg_create(const AecTestCfg* x) {
-    return aec_testing_create(&x->c, &x->t);
+/* test_aec_new() for a (cfg, tuning) pair; test_aec_free() ends it. */
+static inline Aec* test_aec_testing_new(const AecConfig* cfg, const struct AecTuning* tun) {
+#ifdef AUDIO_HEAP_API
+    return aec_testing_create(cfg, tun);
+#else
+    size_t bytes = aec_testing_get_mem_size(cfg, tun);
+    void* m = test_pool_block(bytes);
+    return m ? (Aec*)test_pool_keep(m, aec_testing_init(m, bytes, cfg, tun)) : NULL;
+#endif
+}
+
+static inline Aec* aec_tcfg_new(const AecTestCfg* x) {
+    return test_aec_testing_new(&x->c, &x->t);
 }
 
 /* aec_test_new_aec() for an AecTestCfg: a filled pool, *mem_out receives it (free it) even when the init failed. */

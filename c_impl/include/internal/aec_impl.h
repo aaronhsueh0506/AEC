@@ -267,7 +267,7 @@ struct Aec {
     float* scr_e2ref_arr;
 
     unsigned char is_static;    /* the caller owns the memory */
-    unsigned char ready;        /* set by a successful create / init, cleared by aec_destroy() before it frees; a handle that is not ready is refused */
+    unsigned char ready;        /* set by a successful create / init, cleared by aec_uninit()'s zeroing; a handle that is not ready is refused */
 
     /* Two-stage hop bookkeeping (aec_process_linear / aec_process_residual): 0 idle, 1 = stage 1 done and the residual
      * stage pending. hop_carry holds the stage-1 locals the residual stage needs. Internal. */
@@ -291,7 +291,7 @@ struct Aec {
     AecStageTiming last_timing;
 };
 
-/* A NULL, never-built, failed-create or destroyed handle: every entry point refuses it. */
+/* A NULL, never-built, failed-create or ended handle: every entry point refuses it. */
 static inline int aec_unusable(const Aec* a) { return !a || !a->ready; }
 
 /* A hop whose results are not finite, either instance kind (aec.c). aec_cvec_finite: 1 when `count` bins are finite, 0 for

@@ -42,6 +42,34 @@ when verdict requires it.
 ---
 
 
+## [Unreleased] — 2026-12-07 — `aec_uninit`; `aec_create` / `aec_destroy` only in a `HEAP_API=1` build
+
+ABI change for `c_impl/include/aec.h`, inside the unreleased 5.0.0 (`__version__` stays 5.0.0rc1). `aec_process()` output is unchanged.
+
+- **Default build.** `aec_get_mem_size` / `aec_get_mem_requirements` -> caller block -> `aec_init` / `aec_init_ex` -> ... -> `aec_uninit`,
+  then the caller frees or reuses the block. `aec_uninit` zeroes the `aec_get_mem_size()` bytes, recomputed from the configuration and
+  tuning the instance stored; for an array instance that covers the lanes, the shared delay estimator and the shared FFT carved in the same
+  block. It accepts NULL and does nothing for an ended instance. `aec.h` no longer declares `aec_create` / `aec_destroy` and `libaec.a`
+  does not define them. Before, both sets were declared and `aec_destroy` on an `aec_init` instance cleared `ready` and left the block's
+  bytes as they were. The internal `aec_array_impl_destroy`, `pbfdaf_free` and `pbfdkf_free` are removed: the array ends with its
+  block, and the two filter functions only dropped the borrowed FFT reference (`docs/c_python_function_map.md`: 527 -> 525 C
+  functions in `src/`, 181 -> 179 C-only).
+- **`HEAP_API=1`** (`c_impl/Makefile`, forwarded to audiolib, part of the keyed build directory; `-DAUDIO_HEAP_API`): `aec.h` declares
+  `aec_create` / `aec_destroy` instead of `aec_get_mem_size` / `aec_get_mem_requirements` / `aec_init` / `aec_init_ex` / `aec_uninit`.
+  `aec_destroy` frees only an `aec_create` instance. `make` builds the library only in this mode: `aec_wav` (`example/aec_wav.c`, now
+  `aec_get_mem_size` + `posix_memalign` + `aec_init` ... `aec_uninit` + `free`) uses the default set.
+- **Sizes unchanged.** `sizeof(Aec)` 6,032; balanced pools 16k/256 239,232, 16k/512 351,088, 48k/1024 774,000 B; array pools (`FULL`)
+  524,448 / 820,112 / 1,776,352 B (LP64); `AEC_LAYOUT_VERSION` 5 and the `build_flags_hash` pin (72,260,157) of `test_memory_layout` hold.
+- **Tests.** `test/aec_test_new.h` (`test_aec_new` / `test_aec_free`) builds test instances with the build's set; pool teardowns call
+  `aec_uninit`. `test_memory_layout` checks that `aec_uninit` zeroes exactly the `aec_get_mem_size()` bytes after a level change and leaves
+  the 64 bytes past them alone (216 array and 72 single-channel configurations; wiping only `sizeof(Aec)` fails it). `make test` and
+  `make test-full` also run `audit-lifecycle-sets` and `test-heap-api` (15 targets built with `HEAP_API=1` against one resolved
+  audiolib archive); `make test HEAP_API=1` runs that pass only, since a `HEAP_API=1` build has no `aec_wav`.
+
+Validation: `make test` (SIMD=1) passes, with pytest (450 passed), the pyc-parity gate, `test-docs-smoke`,
+`audit-lifecycle-sets` and `test-heap-api`; `make test HEAP_API=1` passes. `aec_uninit` wiping only `sizeof(Aec)` fails
+`test_memory_layout`.
+
 ## [Unreleased] — 2026-11-16 — The end-to-end parity gate and the manifest builder are removed
 
 No library change. `make test-parity-e2e` (`test/parity_aec_e2e.c`, `test/pyc_parity/run_parity_e2e.sh`, `test/parity_e2e_inputs.sha256`) `python/diag/gen_aec_e2e_golden.py` (its golden generator) and `eval/build_manifest_90case.py` are deleted, with the `TEST_PE_*` variables, the goal-list and help entries, the `S-19` and `T-02` gap rows and the `e2e:` marker of `docs/c_python_function_map.md` (`test_c_python_map.py` no longer accepts it). The Python↔C check is `make test-pyc-parity`. `test/run_ubsan_signal_handling_test.sh` is deleted and `make test-full` no longer runs it. The 90-case manifest is frozen and pinned by `eval/manifest_90case.sha256`.

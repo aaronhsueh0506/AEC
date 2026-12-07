@@ -46,11 +46,11 @@ bin="$(make -s -C c_impl print-bin-dir)"
 <dt><a href="../c_user_manual_zh_TW.md">C 使用手冊</a></dt>
 <dd>入口：header、格點、建置、最小範例、資料契約與延遲契約；以下分冊都從這裡連出。</dd>
 <dt><a href="../reference/configuration.md">設定</a> · <a href="../reference/levels.md">Level</a> · <a href="../reference/lifecycle.md">生命週期與錯誤碼</a> · <a href="../reference/integration.md">後級串接、陣列實例與故障排查</a> · <a href="../reference/wav_cli.md">WAV 工具</a></dt>
-<dd>12 個公開欄位、強度 level、create／init／destroy 與記憶池大小、錯誤語意表、三個處理入口與四麥克風陣列實例、<code>aec_wav</code> 命令列。</dd>
+<dd>12 個公開欄位、強度 level、get_mem_size／init／uninit 與記憶池大小、錯誤語意表、三個處理入口與四麥克風陣列實例、<code>aec_wav</code> 命令列。</dd>
 <dt><a href="../sdk_migration_output_guard.md">舊名遷移</a></dt>
 <dd>舊 context API、<code>aec_create(&amp;x, cfg)</code>、<code>AEC_PRESET_*</code>、<code>AecRes</code> 等已移除名稱的新寫法，以及自己渲染頻譜時的輸出守衛。</dd>
 <dt><a href="../../c_impl/STATIC_MEMORY.md">靜態記憶體</a> · <a href="../../c_impl/README.md">C 實作說明</a> · <a href="../maintenance/development.md">開發與驗證</a> · <a href="../../CHANGELOG.md">變更紀錄</a></dt>
-<dd>pool 契約與各格點大小、建置旗標（<code>SIMD</code>、<code>PROFILE</code>、<code>NO_STDIO</code>、<code>AEC_NO_ARRAY</code>）、測試分層與基準比對、逐輪紀錄。</dd>
+<dd>pool 契約與各格點大小、建置旗標（<code>SIMD</code>、<code>PROFILE</code>、<code>NO_STDIO</code>、<code>AEC_NO_ARRAY</code>、<code>HEAP_API</code>）、測試分層與基準比對、逐輪紀錄。</dd>
 <dt><a href="../nn_integration_interface.md">NN 後級介面</a> · <a href="../aec_methods.md">演算法</a> · <a href="../delay_estimator_design_zh_TW.md">延遲估計</a> · <a href="../c_python_function_map.md">C／Python 函式對照</a></dt>
 <dd>外接模型的 seam 規格、演算法與預設值（Python 孿生）、matched filter 的語意與語料統計、對照表。</dd>
 </dl>

@@ -40,6 +40,7 @@
  * Run:  ./bin/test_linear_context
  * Also wired into the Makefile: `make test-linear-context`.
  */
+#define AUDIO_LIB_BUILD   /* test: both lifecycle sets are declared in a HEAP_API=1 build */
 #include "aec.h"
 #include "aec_view_internal.h"
 #include "aec_white_box.h"
@@ -49,6 +50,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "aec_test_new.h"
 
 static int g_fail = 0;
 static int g_pass = 0;
@@ -182,7 +184,7 @@ static void scenario_acquire_and_verify(int sample_rate, int fft_size,
     context_only_config(&cfg, sample_rate, fft_size);
     Aec *a = NULL;
     snprintf(msg, sizeof msg, "%s: aec_create", tag);
-    CHECK((a = aec_create(&cfg)) != NULL, msg);
+    CHECK((a = test_aec_new(&cfg)) != NULL, msg);
     int hop = a->hop_size;
 
     long pushed = 0;
@@ -275,7 +277,7 @@ static void scenario_acquire_and_verify(int sample_rate, int fft_size,
     snprintf(msg, sizeof msg, "%s: reset: UNLOCKED with delay_samples == -1", tag);
     CHECK(ctx.delay_state == AEC_LINEAR_DELAY_UNLOCKED && ctx.delay_samples == -1, msg);
 
-    aec_destroy(a);
+    test_aec_free(a);
     g_rng_state = 0x11EC5EEDu;  /* keep scenarios independent of ordering */
 }
 
@@ -290,7 +292,7 @@ static void scenario_external_aligned(void) {
     cfg.delay_mode = AEC_DELAY_EXTERNAL_ALIGNED;
     Aec *a = NULL;
     snprintf(msg, sizeof msg, "%s: aec_create", tag);
-    CHECK((a = aec_create(&cfg)) != NULL, msg);
+    CHECK((a = test_aec_new(&cfg)) != NULL, msg);
     snprintf(msg, sizeof msg, "%s: resolves to EXTERNAL_ALIGNED", tag);
     CHECK(a->cfg.delay_mode == AEC_DELAY_EXTERNAL_ALIGNED, msg);
     snprintf(msg, sizeof msg, "%s: no ring carved", tag);
@@ -322,7 +324,7 @@ static void scenario_external_aligned(void) {
     CHECK(gen_ok, msg);
     snprintf(msg, sizeof msg, "%s: aligned_far_hop aliases a->far_hop", tag);
     CHECK(ctx.aligned_far_hop == a->far_hop, msg);
-    aec_destroy(a);
+    test_aec_free(a);
     g_rng_state = 0x11EC5EEDu;
 }
 
@@ -341,7 +343,7 @@ static void scenario_fixed_delay(void) {
     cfg.delay_mode = AEC_DELAY_FIXED;
     Aec *a = NULL;
     snprintf(msg, sizeof msg, "%s: aec_create", tag);
-    CHECK((a = aec_create(&cfg)) != NULL, msg);
+    CHECK((a = test_aec_new(&cfg)) != NULL, msg);
     snprintf(msg, sizeof msg, "%s: resolves to FIXED", tag);
     CHECK(a->cfg.delay_mode == AEC_DELAY_FIXED, msg);
     snprintf(msg, sizeof msg, "%s: ring carved, no estimator", tag);
@@ -414,7 +416,7 @@ static void scenario_fixed_delay(void) {
     CHECK(ctx.delay_state == AEC_LINEAR_DELAY_UNLOCKED, msg);
     snprintf(msg, sizeof msg, "%s: reset bumps generation (ring content invalidated)", tag);
     CHECK(ctx.generation > gen_before, msg);
-    aec_destroy(a);
+    test_aec_free(a);
     g_rng_state = 0x11EC5EEDu;
 }
 
@@ -427,7 +429,7 @@ static void scenario_fixed_zero_delay(void) {
     cfg.delay_mode = AEC_DELAY_FIXED;
     cfg.fixed_delay_samples = 0;
     Aec *a = NULL;
-    CHECK((a = aec_create(&cfg)) != NULL, "fixed0: aec_create");
+    CHECK((a = test_aec_new(&cfg)) != NULL, "fixed0: aec_create");
     CHECK(a->ref_ring != NULL, "fixed0: ring still carved (unlike EXTERNAL)");
     long pushed = 0;
     AecLinearViewFull first, ctx;
@@ -441,7 +443,7 @@ static void scenario_fixed_zero_delay(void) {
     CHECK(memcmp(ctx.aligned_far_hop, g_far_hist + pushed - a->hop_size,
                  (size_t)a->hop_size * sizeof(float)) == 0,
           "fixed0: exposed far is the caller's latest hop");
-    aec_destroy(a);
+    test_aec_free(a);
     g_rng_state = 0x11EC5EEDu;
 }
 
@@ -476,7 +478,7 @@ static void scenario_fixed_ring_exact_size(void) {
         cfg.fixed_delay_samples = rows[r].fixed;
         mem_a = aec_get_mem_size(&cfg);
         snprintf(msg, sizeof msg, "%s: aec_create", rows[r].tag);
-        CHECK(mem_a > 0 && (a = aec_create(&cfg)) != NULL, msg);
+        CHECK(mem_a > 0 && (a = test_aec_new(&cfg)) != NULL, msg);
         hop = a->hop_size;
         want = rows[r].fixed + hop;
         printf("    %-44s ring=%d samples  pool=%zu B\n",
@@ -487,7 +489,7 @@ static void scenario_fixed_ring_exact_size(void) {
         snprintf(msg, sizeof msg, "%s: ring carved, no estimator", rows[r].tag);
         CHECK(a->ref_ring != NULL && !a->has_delay, msg);
 
-        aec_destroy(a);
+        test_aec_free(a);
         g_rng_state = 0x11EC5EEDu;
     }
 }
@@ -509,7 +511,7 @@ static void scenario_fixed_ring_wraps(int sr, int fft, int fixed, int hops,
     cfg.delay_mode = AEC_DELAY_FIXED;
     cfg.fixed_delay_samples = fixed;
     snprintf(msg, sizeof msg, "%s: aec_create", tag);
-    CHECK((a = aec_create(&cfg)) != NULL, msg);
+    CHECK((a = test_aec_new(&cfg)) != NULL, msg);
     hop = a->hop_size;
     /* Raw-far hops before the ring can serve the offset; hop raw_hops is the
      * first aligned one and is asserted like every later hop. */
@@ -549,7 +551,7 @@ static void scenario_fixed_ring_wraps(int sr, int fft, int fixed, int hops,
     snprintf(msg, sizeof msg, "%s: the ring wrapped many times (%d laps)",
              tag, laps);
     CHECK(laps >= 4, msg);
-    aec_destroy(a);
+    test_aec_free(a);
     g_rng_state = 0x11EC5EEDu;
 }
 
@@ -568,7 +570,7 @@ static void scenario_fixed_reset_refill(void) {
     context_only_config(&cfg, 16000, 0);
     cfg.delay_mode = AEC_DELAY_FIXED;
     cfg.fixed_delay_samples = fixed;
-    CHECK((a = aec_create(&cfg)) != NULL, "fixed-refill: aec_create");
+    CHECK((a = test_aec_new(&cfg)) != NULL, "fixed-refill: aec_create");
     hop = a->hop_size;
     raw_hops = (fixed + hop - 1) / hop;
 
@@ -606,7 +608,7 @@ static void scenario_fixed_reset_refill(void) {
                   "fixed-refill: reset empties the ring, keeps the delay");
         }
     }
-    aec_destroy(a);
+    test_aec_free(a);
     g_rng_state = 0x11EC5EEDu;
 }
 
@@ -629,7 +631,7 @@ static void scenario_external_has_no_delay_state(void) {
         ce.delay_mode = AEC_DELAY_EXTERNAL_ALIGNED;
         mem_e = aec_get_mem_size(&ce);
         snprintf(msg, sizeof msg, "%s external: aec_create", grids[g].tag);
-        CHECK(mem_e > 0 && (a = aec_create(&ce)) != NULL, msg);
+        CHECK(mem_e > 0 && (a = test_aec_new(&ce)) != NULL, msg);
         snprintf(msg, sizeof msg,
                  "%s external: no ring, no estimator, delay 0", grids[g].tag);
         CHECK(a->ref_ring == NULL && a->ref_ring_size == 0 && !a->has_delay
@@ -648,7 +650,7 @@ static void scenario_external_has_no_delay_state(void) {
                  "%s external: pool is FIXED(0) minus exactly one hop-ring "
                  "(%zu - %zu == %zu)", grids[g].tag, mem_f0, mem_e, ring_bytes);
         CHECK(mem_f0 > mem_e && mem_f0 - mem_e == ring_bytes, msg);
-        aec_destroy(a);
+        test_aec_free(a);
         g_rng_state = 0x11EC5EEDu;
     }
 }
@@ -662,7 +664,7 @@ static void scenario_unfilled_ring_reads_unlocked(void) {
     AecConfig cfg;
     context_only_config(&cfg, 16000, 0);
     Aec *a = NULL;
-    CHECK((a = aec_create(&cfg)) != NULL, "unfilled-ring: aec_create");
+    CHECK((a = test_aec_new(&cfg)) != NULL, "unfilled-ring: aec_create");
     int hop = a->hop_size;
     float mic[1024];
     memset(mic, 0, sizeof mic);
@@ -704,7 +706,7 @@ static void scenario_unfilled_ring_reads_unlocked(void) {
     CHECK(start >= 0 && memcmp(ctx.aligned_far_hop, g_far_hist + start,
                                (size_t)hop * sizeof(float)) == 0,
           "unfilled-ring: compensated far byte-equal at the poked offset");
-    aec_destroy(a);
+    test_aec_free(a);
     g_rng_state = 0x11EC5EEDu;
 }
 
@@ -712,7 +714,7 @@ static void scenario_ring_filled_saturates(void) {
     AecConfig cfg;
     context_only_config(&cfg, 16000, 0);
     Aec *a = NULL;
-    CHECK((a = aec_create(&cfg)) != NULL, "ring-filled: aec_create");
+    CHECK((a = test_aec_new(&cfg)) != NULL, "ring-filled: aec_create");
     int rs = a->ref_ring_size;
     int hop = a->hop_size;
     long pushed = 0;
@@ -725,7 +727,7 @@ static void scenario_ring_filled_saturates(void) {
     get_linear(a, &ctx);
     CHECK(ctx.delay_state != AEC_LINEAR_DELAY_UNLOCKED || ctx.delay_samples < 0,
           "saturated fill never blocks a valid locked state");
-    aec_destroy(a);
+    test_aec_free(a);
     g_rng_state = 0x11EC5EEDu;
 }
 
@@ -749,7 +751,7 @@ static void scenario_far_active_no_echo(int silent_mic, const char *label) {
     g_rng_state = 0x11EC5EEDu;
     aec_config_from_level(&cfg, AEC_LEVEL_BALANCED, 16000);
     cfg.residual = AEC_RESIDUAL_FULL;   /* the seam the NN post-filter consumes (split entry points) */
-    if ((a = aec_create(&cfg)) == NULL) { CHECK(0, "create"); return; }
+    if ((a = test_aec_new(&cfg)) == NULL) { CHECK(0, "create"); return; }
     hop = aec_hop_size(a);
     mic = (float *)malloc((size_t)hop * sizeof(float));
     far = (float *)malloc((size_t)hop * sizeof(float));
@@ -798,7 +800,7 @@ static void scenario_far_active_no_echo(int silent_mic, const char *label) {
            worst > 0.0 ? 10.0 * log10(worst) : 0.0, guard_hops, unusable_hops);
 
     free(mic); free(far);
-    aec_destroy(a);
+    test_aec_free(a);
 }
 
 #ifdef AEC_NO_ARRAY
@@ -861,7 +863,7 @@ static void scenario_residual_scalars_match_linear(void) {
     float *mic, *far;
     g_rng_state = 0x5CA1A125u;
     context_only_config(&cfg, 16000, 256);
-    if ((a = aec_create(&cfg)) == NULL) { CHECK(0, "scalars: create"); return; }
+    if ((a = test_aec_new(&cfg)) == NULL) { CHECK(0, "scalars: create"); return; }
     hop = aec_hop_size(a);
     mic = (float*)malloc((size_t)hop * sizeof(float));
     far = (float*)malloc((size_t)hop * sizeof(float));
@@ -887,7 +889,7 @@ static void scenario_residual_scalars_match_linear(void) {
     CHECK(mism == 0, "scalars: all_converged / max_dt / max_saturation equal the linear view's on every hop");
     CHECK(saw_conv && saw_dt && saw_sat, "scalars: the run converged, had a nonzero dt_indicator and a nonzero saturation_level");
     free(mic); free(far);
-    aec_destroy(a);
+    test_aec_free(a);
 }
 
 int main(void) {

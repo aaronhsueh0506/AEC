@@ -33,6 +33,7 @@
  * Run:  ./bin/test_delay_num_filters
  * Also wired into the Makefile: `make test-delay-num-filters`.
  */
+#define AUDIO_LIB_BUILD   /* test: both lifecycle sets are declared in a HEAP_API=1 build */
 #include "aec.h"
 #include "aec_white_box.h"
 #include "aec_pool_test_util.h"
@@ -42,6 +43,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "aec_test_new.h"
 
 static int g_fail = 0;
 static int g_pass = 0;
@@ -94,7 +96,7 @@ static int run_case(int num_filters, int delay, int *bank_out) {
 
     aec_config_from_level(&cfg, AEC_LEVEL_BALANCED, SR);
     cfg.delay_num_filters = num_filters;
-    if ((a = aec_create(&cfg)) == NULL) {
+    if ((a = test_aec_new(&cfg)) == NULL) {
         *bank_out = -1;
         return -2;   /* distinct from "no estimate" so a failure is visible */
     }
@@ -103,7 +105,7 @@ static int run_case(int num_filters, int delay, int *bank_out) {
         aec_process(a, g_near + i * HOP, g_far + i * HOP, g_out);
     *bank_out = a->delay.est.matched_filter.num_filters;
     int got = delay_aec_estimated_delay(&a->delay);
-    aec_destroy(a);
+    test_aec_free(a);
     return got;
 }
 
@@ -127,9 +129,9 @@ static void test_default_is_five(void) {
     CHECK(cfg.delay_num_filters == 5, "level aggressive: delay_num_filters == 5");
 
     aec_config_from_level(&cfg, AEC_LEVEL_BALANCED, SR);
-    CHECK((a = aec_create(&cfg)) != NULL, "default cfg: aec_create");
+    CHECK((a = test_aec_new(&cfg)) != NULL, "default cfg: aec_create");
     bank = a->delay.est.matched_filter.num_filters;
-    aec_destroy(a);
+    test_aec_free(a);
     CHECK(bank == 5, "default cfg builds a 5-filter bank");
 }
 
@@ -177,24 +179,24 @@ static void test_config_validation(void) {
 
     aec_config_from_level(&cfg, AEC_LEVEL_BALANCED, SR);
     cfg.delay_num_filters = 0;
-    CHECK((a = aec_create(&cfg)) == NULL, "delay_num_filters=0 is rejected");
+    CHECK((a = test_aec_new(&cfg)) == NULL, "delay_num_filters=0 is rejected");
     CHECK(aec_get_mem_size(&cfg) == 0, "delay_num_filters=0 -> mem_size 0");
 
     aec_config_from_level(&cfg, AEC_LEVEL_BALANCED, SR);
     cfg.delay_num_filters = DA_NUM_FILTERS + 1;
-    CHECK((a = aec_create(&cfg)) == NULL, "delay_num_filters=6 is rejected");
+    CHECK((a = test_aec_new(&cfg)) == NULL, "delay_num_filters=6 is rejected");
 
     aec_config_from_level(&cfg, AEC_LEVEL_BALANCED, SR);
     cfg.delay_num_filters = -1;
-    CHECK((a = aec_create(&cfg)) == NULL, "delay_num_filters=-1 is rejected");
+    CHECK((a = test_aec_new(&cfg)) == NULL, "delay_num_filters=-1 is rejected");
 
     for (n = 1; n <= DA_NUM_FILTERS; ++n) {
         aec_config_from_level(&cfg, AEC_LEVEL_BALANCED, SR);
         cfg.delay_num_filters = n;
         snprintf(msg, sizeof msg, "delay_num_filters=%d is accepted and honoured", n);
-        if ((a = aec_create(&cfg)) == NULL) { CHECK(0, msg); continue; }
+        if ((a = test_aec_new(&cfg)) == NULL) { CHECK(0, msg); continue; }
         CHECK(a->delay.est.matched_filter.num_filters == n, msg);
-        aec_destroy(a);
+        test_aec_free(a);
     }
 }
 
@@ -297,7 +299,7 @@ static void test_low_level_init_contract(void) {
             Aec *a = NULL;
             aec_config_from_level(&cfg, AEC_LEVEL_BALANCED, grids[g].sr);
             cfg.fft_size = grids[g].fft;
-            if ((a = aec_create(&cfg)) == NULL) {
+            if ((a = test_aec_new(&cfg)) == NULL) {
                 snprintf(msg, sizeof msg, "sr=%d fft=%d: aec_create",
                          grids[g].sr, grids[g].fft);
                 CHECK(0, msg);
@@ -314,7 +316,7 @@ static void test_low_level_init_contract(void) {
                      grids[g].sr, grids[g].fft);
             CHECK((a->delay.near16_scratch != NULL) == (grids[g].cap > 0) &&
                   (a->delay.far16_scratch != NULL) == (grids[g].cap > 0), msg);
-            aec_destroy(a);
+            test_aec_free(a);
         }
     }
 
@@ -359,7 +361,7 @@ static void test_pool_geometry_literals(void) {
         Aec *a = NULL;
         aec_config_from_level(&cfg, AEC_LEVEL_BALANCED, SR);
         cfg.delay_num_filters = expect[i].n;
-        if ((a = aec_create(&cfg)) == NULL) {
+        if ((a = test_aec_new(&cfg)) == NULL) {
             snprintf(msg, sizeof msg, "n=%d: aec_create for geometry check", expect[i].n);
             CHECK(0, msg);
             continue;
@@ -372,7 +374,7 @@ static void test_pool_geometry_literals(void) {
                  "n=%d: highest-peak histogram carved to %d bins (hand-computed %d)",
                  expect[i].n, a->delay.est.aggregator.highest_peak.hist_size, expect[i].hp);
         CHECK(a->delay.est.aggregator.highest_peak.hist_size == expect[i].hp, msg);
-        aec_destroy(a);
+        test_aec_free(a);
     }
 }
 
@@ -400,11 +402,11 @@ static void test_matched_ring_is_the_reach(void) {
             cfg.delay_num_filters = n;
             snprintf(msg, sizeof msg, "%d/%d n=%d: reach is %d samples", grids[g].sr, grids[g].fft, n, want);
             CHECK(delay_aec_max_delay_samples(grids[g].sr, n) == want, msg);
-            if ((a = aec_create(&cfg)) == NULL) { CHECK(0, "aec_create for ring size"); continue; }
+            if ((a = test_aec_new(&cfg)) == NULL) { CHECK(0, "aec_create for ring size"); continue; }
             snprintf(msg, sizeof msg, "%d/%d n=%d: MATCHED ring is reach + hop (%d, got %d)",
                      grids[g].sr, grids[g].fft, n, want + a->hop_size, a->ref_ring_size);
             CHECK(a->ref_ring_size == want + a->hop_size, msg);
-            aec_destroy(a);
+            test_aec_free(a);
         }
     }
     snprintf(msg, sizeof msg, "reach is 0 for n=0, n=6 and a non-positive rate");
@@ -434,23 +436,23 @@ static void test_matched_ring_is_the_reach(void) {
             aec_config_from_level(&cfg, AEC_LEVEL_BALANCED, sr);
             cfg.fft_size = edge[g].fft;
             cfg.delay_num_filters = n;
-            a = aec_create(&cfg);
+            a = test_aec_new(&cfg);
             if (!a) { CHECK(0, "edge scene aec_create"); free(far_sig); free(near_sig); free(out_hop); continue; }
             for (i = 0; i < n_hops; ++i) aec_process(a, near_sig + i * hop, far_sig + i * hop, out_hop);
             applied_ok = a->current_delay;
             snprintf(msg, sizeof msg, "%d/%d n=%d: the largest reportable delay %d is applied exactly (applied %d, estimate %d)",
                      sr, edge[g].fft, n, d_max, applied_ok, delay_aec_estimated_delay(&a->delay));
             CHECK(applied_ok == d_max && delay_aec_estimated_delay(&a->delay) == d_max, msg);
-            aec_destroy(a);
+            test_aec_free(a);
 
-            a = aec_create(&cfg);
+            a = test_aec_new(&cfg);
             a->ref_ring_size -= 160;
             for (i = 0; i < n_hops; ++i) aec_process(a, near_sig + i * hop, far_sig + i * hop, out_hop);
             applied_bad = a->current_delay;
             snprintf(msg, sizeof msg, "%d/%d n=%d: with the ring 160 samples short the same delay is not applied (applied %d)",
                      sr, edge[g].fft, n, applied_bad);
             CHECK(applied_bad != d_max, msg);
-            aec_destroy(a);
+            test_aec_free(a);
             free(far_sig); free(near_sig); free(out_hop);
         }
     }
@@ -636,20 +638,20 @@ static void test_heap_vs_pool_parity_every_n(void) {
         aec_config_from_level(&cfg, AEC_LEVEL_BALANCED, SR);
         cfg.delay_num_filters = n;
         need = aec_get_mem_size(&cfg);
-        if (need == 0 || (heap_inst = aec_create(&cfg)) == NULL) {
+        if (need == 0 || (heap_inst = test_aec_new(&cfg)) == NULL) {
             snprintf(msg, sizeof msg, "n=%d: heap/pool parity setup", n);
             CHECK(0, msg);
             continue;
         }
         if (posix_memalign(&pool, 16, need) != 0 || !pool) {
             snprintf(msg, sizeof msg, "n=%d: pool alloc", n);
-            CHECK(0, msg); aec_destroy(heap_inst); continue;
+            CHECK(0, msg); test_aec_free(heap_inst); continue;
         }
         memset(pool, 0xA5, need);   /* dirty: init must not rely on zeros */
         pool_inst = aec_init(pool, need, &cfg);
         if (!pool_inst) {
             snprintf(msg, sizeof msg, "n=%d: aec_init on a caller pool", n);
-            CHECK(0, msg); aec_destroy(heap_inst); free(pool); continue;
+            CHECK(0, msg); test_aec_free(heap_inst); free(pool); continue;
         }
 
         build_signals(DELAY_NEAR);
@@ -664,8 +666,8 @@ static void test_heap_vs_pool_parity_every_n(void) {
                  n, n_hops, diffs);
         CHECK(diffs == 0, msg);
 
-        aec_destroy(heap_inst);
-        aec_destroy(pool_inst);
+        test_aec_free(heap_inst);
+        aec_uninit(pool_inst);
         free(pool);
     }
 }

@@ -5,6 +5,7 @@
  * AEC_DELAY_CHANGE_CANDIDATE_TTL hops unrefreshed expires. Needs the testing library (make test-delay-admission).
  *
  * Run from c_impl/:  make test-delay-admission */
+#define AUDIO_LIB_BUILD   /* test: both lifecycle sets are declared in a HEAP_API=1 build */
 #include "aec.h"
 #include "aec_white_box.h"
 #include "aec_test_hooks.h"
@@ -13,6 +14,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "aec_test_new.h"
 
 #define SR   16000
 #define FFT  256
@@ -41,12 +43,12 @@ static Aec* locked_instance(void) {
     cfg.c.fft_size = FFT;
     cfg.c.residual = AEC_RESIDUAL_OFF;
     cfg.c.delay_mode = AEC_DELAY_MATCHED;
-    a = aec_tcfg_create(&cfg);
+    a = aec_tcfg_new(&cfg);
     if (!a) return NULL;
     for (h = 0; h < HOPS; ++h) {
         float mic[HOP], out[HOP];
         for (i = 0; i < HOP; ++i) mic[i] = 0.5f * far_hist[D + h * HOP + i - D];
-        if (aec_process(a, mic, far_hist + D + h * HOP, out) != AEC_OK) { aec_destroy(a); return NULL; }
+        if (aec_process(a, mic, far_hist + D + h * HOP, out) != AEC_OK) { test_aec_free(a); return NULL; }
     }
     return a;
 }
@@ -59,7 +61,7 @@ static void check_admission(void) {
     base = a->current_delay;
     CHECK(base >= 0 && delay_aec_confidence(&a->delay) >= 0.5f, "the estimator has locked (delay %d, confidence %.2f)",
           base, (double)delay_aec_confidence(&a->delay));
-    if (base < 0) { aec_destroy(a); return; }
+    if (base < 0) { test_aec_free(a); return; }
     moved = base + 160;
 
     aec_delay_admission_clear(&a->delay_admission);
@@ -101,7 +103,7 @@ static void check_admission(void) {
           "an ineligible hop ages the candidate and admits nothing");
     aec_reset(a);
     CHECK(a->delay_admission.ttl == 0 && a->delay_admission.candidate == -1, "aec_reset() drops a held candidate");
-    aec_destroy(a);
+    test_aec_free(a);
 }
 
 int main(void) {

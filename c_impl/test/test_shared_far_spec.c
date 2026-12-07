@@ -31,6 +31,7 @@
  * Run:
  *   ./bin/test_shared_far_spec
  */
+#define AUDIO_LIB_BUILD   /* test: both lifecycle sets are declared in a HEAP_API=1 build */
 #include "aec.h"
 #include "aec_white_box.h"
 #include "aec_test_tuning.h"
@@ -41,6 +42,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "aec_test_new.h"
 
 static int g_fail = 0;
 static int g_pass = 0;
@@ -92,16 +94,16 @@ static void test_borrow_matches_compute(int sample_rate, int fft_size, int enabl
     Aec *source = NULL, *borrower = NULL;
     char label[160];
     snprintf(label, sizeof(label),
-             "borrow-parity sr=%d/fft=%d/shadow=%d: aec_create(source)",
+             "borrow-parity sr=%d/fft=%d/shadow=%d: test_aec_new(source)",
              sample_rate, cfg.fft_size, enable_shadow);
-    CHECK((source = aec_testing_create(&cfg, &tn)) != NULL, label);
+    CHECK((source = test_aec_testing_new(&cfg, &tn)) != NULL, label);
     snprintf(label, sizeof(label),
-             "borrow-parity sr=%d/fft=%d/shadow=%d: aec_create(borrower)",
+             "borrow-parity sr=%d/fft=%d/shadow=%d: test_aec_new(borrower)",
              sample_rate, cfg.fft_size, enable_shadow);
-    CHECK((borrower = aec_testing_create(&cfg, &tn)) != NULL, label);
+    CHECK((borrower = test_aec_testing_new(&cfg, &tn)) != NULL, label);
 
     int hop = aec_hop_size(source);
-    if (hop <= 0 || hop > 4096) { aec_destroy(source); aec_destroy(borrower); return; }
+    if (hop <= 0 || hop > 4096) { test_aec_free(source); test_aec_free(borrower); return; }
 
     float mic_a[4096], mic_b[4096], ref[4096];
     g_rng_state = 0x6A5EC001u;
@@ -128,12 +130,12 @@ static void test_borrow_matches_compute(int sample_rate, int fft_size, int enabl
      * must match the shared-far run above bin-for-bin. Re-run both from
      * scratch so this comparison is a clean, deterministic replay. */
     Aec *borrower_reference = NULL;
-    CHECK((borrower_reference = aec_testing_create(&cfg, &tn)) != NULL,
-          "borrow-parity: aec_create(borrower_reference)");
+    CHECK((borrower_reference = test_aec_testing_new(&cfg, &tn)) != NULL,
+          "borrow-parity: test_aec_new(borrower_reference)");
 
     Aec *source2 = NULL, *borrower2 = NULL;
-    CHECK((source2 = aec_testing_create(&cfg, &tn)) != NULL, "borrow-parity: aec_create(source2)");
-    CHECK((borrower2 = aec_testing_create(&cfg, &tn)) != NULL, "borrow-parity: aec_create(borrower2)");
+    CHECK((source2 = test_aec_testing_new(&cfg, &tn)) != NULL, "borrow-parity: test_aec_new(source2)");
+    CHECK((borrower2 = test_aec_testing_new(&cfg, &tn)) != NULL, "borrow-parity: test_aec_new(borrower2)");
 
     g_rng_state = 0x6A5EC001u;
     for (int i = 0; i < 150; ++i) {
@@ -167,11 +169,11 @@ static void test_borrow_matches_compute(int sample_rate, int fft_size, int enabl
              sample_rate, cfg.fft_size, enable_shadow);
     CHECK(all_match, label);
 
-    aec_destroy(source);
-    aec_destroy(borrower);
-    aec_destroy(source2);
-    aec_destroy(borrower2);
-    aec_destroy(borrower_reference);
+    test_aec_free(source);
+    test_aec_free(borrower);
+    test_aec_free(source2);
+    test_aec_free(borrower2);
+    test_aec_free(borrower_reference);
 }
 
 /* Negative control: borrowing the spectrum of an owner that processed a DIFFERENT
@@ -184,13 +186,13 @@ static void test_wrong_shared_spec_changes_result(void) {
     context_only_config(&cfg, &tn, 16000, 0, 1);
 
     Aec *correct = NULL, *wrong = NULL, *other_owner = NULL;
-    CHECK((correct = aec_testing_create(&cfg, &tn)) != NULL, "negative-control: aec_create(correct)");
-    CHECK((wrong = aec_testing_create(&cfg, &tn)) != NULL, "negative-control: aec_create(wrong)");
-    CHECK((other_owner = aec_testing_create(&cfg, &tn)) != NULL, "negative-control: aec_create(other_owner)");
+    CHECK((correct = test_aec_testing_new(&cfg, &tn)) != NULL, "negative-control: test_aec_new(correct)");
+    CHECK((wrong = test_aec_testing_new(&cfg, &tn)) != NULL, "negative-control: test_aec_new(wrong)");
+    CHECK((other_owner = test_aec_testing_new(&cfg, &tn)) != NULL, "negative-control: test_aec_new(other_owner)");
 
     int hop = aec_hop_size(correct);
     if (hop <= 0 || hop > 4096) {
-        aec_destroy(correct); aec_destroy(wrong); aec_destroy(other_owner);
+        test_aec_free(correct); test_aec_free(wrong); test_aec_free(other_owner);
         return;
     }
 
@@ -222,9 +224,9 @@ static void test_wrong_shared_spec_changes_result(void) {
           "negative-control: borrowing a different reference's spectrum actually changes the output "
           "(proves the owner is genuinely consumed, not silently ignored)");
 
-    aec_destroy(correct);
-    aec_destroy(wrong);
-    aec_destroy(other_owner);
+    test_aec_free(correct);
+    test_aec_free(wrong);
+    test_aec_free(other_owner);
 }
 
 /* aec_reset() must not leave a stale precomputed_far_spec pointer behind, even right after a
@@ -239,11 +241,11 @@ static void test_reset_after_shared_far_is_clean(void) {
     context_only_config(&cfg, &tn, 16000, 0, 1);
 
     Aec *source = NULL, *a = NULL;
-    CHECK((source = aec_testing_create(&cfg, &tn)) != NULL, "reset-after-shared-far: aec_create(source)");
-    CHECK((a = aec_testing_create(&cfg, &tn)) != NULL, "reset-after-shared-far: aec_create(a)");
+    CHECK((source = test_aec_testing_new(&cfg, &tn)) != NULL, "reset-after-shared-far: test_aec_new(source)");
+    CHECK((a = test_aec_testing_new(&cfg, &tn)) != NULL, "reset-after-shared-far: test_aec_new(a)");
 
     int hop = aec_hop_size(source);
-    if (hop <= 0 || hop > 4096) { aec_destroy(source); aec_destroy(a); return; }
+    if (hop <= 0 || hop > 4096) { test_aec_free(source); test_aec_free(a); return; }
 
     float mic[4096], ref[4096];
     g_rng_state = 0xC1EA4001u;
@@ -257,7 +259,7 @@ static void test_reset_after_shared_far_is_clean(void) {
      * show up under ASan even if it happens not to crash here). */
     aec_reset(a);
     CHECK(1, "reset-after-shared-far: aec_reset() right after a shared-far call does not crash");
-    aec_destroy(source);
+    test_aec_free(source);
 
     for (int i = 0; i < 10; ++i) {
         for (int s = 0; s < hop; ++s) { ref[s] = rng_uniform(0.3f); mic[s] = rng_uniform(0.3f); }
@@ -266,7 +268,7 @@ static void test_reset_after_shared_far_is_clean(void) {
     CHECK(1, "reset-after-shared-far: instance keeps processing normally post-reset "
              "(no crash/UB from a stale borrowed pointer)");
 
-    aec_destroy(a);
+    test_aec_free(a);
 }
 
 /* aec_far_fft_real_compute_count(): the counter a multi-lane caller uses
@@ -280,11 +282,11 @@ static void test_far_fft_counter_reflects_actual_computation(void) {
     context_only_config(&cfg, &tn, 16000, 0, 1);
 
     Aec *computing = NULL, *borrowing = NULL;
-    CHECK((computing = aec_testing_create(&cfg, &tn)) != NULL, "counter test: aec_create(computing)");
-    CHECK((borrowing = aec_testing_create(&cfg, &tn)) != NULL, "counter test: aec_create(borrowing)");
+    CHECK((computing = test_aec_testing_new(&cfg, &tn)) != NULL, "counter test: test_aec_new(computing)");
+    CHECK((borrowing = test_aec_testing_new(&cfg, &tn)) != NULL, "counter test: test_aec_new(borrowing)");
 
     int hop = aec_hop_size(computing);
-    if (hop <= 0 || hop > 4096) { aec_destroy(computing); aec_destroy(borrowing); return; }
+    if (hop <= 0 || hop > 4096) { test_aec_free(computing); test_aec_free(borrowing); return; }
 
     CHECK(aec_far_fft_real_compute_count(computing) == 0,
           "counter test: starts at 0 on a freshly created instance");
@@ -321,8 +323,8 @@ static void test_far_fft_counter_reflects_actual_computation(void) {
     CHECK(aec_far_fft_real_compute_count(computing) == 0,
           "counter test: aec_reset() zeroes the counter");
 
-    aec_destroy(computing);
-    aec_destroy(borrowing);
+    test_aec_free(computing);
+    test_aec_free(borrowing);
 }
 
 
@@ -347,7 +349,7 @@ static void test_far_fft_counter_saturation(void) {
     AecConfig cfg;
     AecTuning tn;
     context_only_config(&cfg, &tn, 16000, 0, 0);
-    if ((a = aec_testing_create(&cfg, &tn)) == NULL) { CHECK(0, "counter saturation: create"); return; }
+    if ((a = test_aec_testing_new(&cfg, &tn)) == NULL) { CHECK(0, "counter saturation: create"); return; }
     float zero[4096] = {0};
     a->main_filter.base.far_fft_real_compute_count = LONG_MAX - 1;
     hop_local(a, zero, zero);
@@ -356,7 +358,7 @@ static void test_far_fft_counter_saturation(void) {
     CHECK(a->main_filter.base.far_fft_real_compute_count == LONG_MAX, "counter increment stays at LONG_MAX");
     aec_reset(a);
     CHECK(aec_far_fft_real_compute_count(a) == 0, "saturated counter resets to zero");
-    aec_destroy(a);
+    test_aec_free(a);
 }
 
 /* Hop counters hold at LONG_MAX instead of overflowing signed long (32 bits on
@@ -366,11 +368,11 @@ static void test_hop_counter_saturation(void) {
     AecConfig cfg;
     aec_config_from_level(&cfg, AEC_LEVEL_BALANCED, 16000);
     Aec *a = NULL;
-    if ((a = aec_create(&cfg)) == NULL) { CHECK(0, "hop counter saturation: create"); return; }
+    if ((a = test_aec_new(&cfg)) == NULL) { CHECK(0, "hop counter saturation: create"); return; }
     CHECK(a->has_shadow, "hop counter saturation: instance has a shadow filter");
     int hop = aec_hop_size(a);
     float ref[4096] = {0}, mic[4096] = {0}, out[4096];
-    if (hop <= 0 || hop > 4096) { aec_destroy(a); return; }
+    if (hop <= 0 || hop > 4096) { test_aec_free(a); return; }
 
     a->frame_count = LONG_MAX - 1;
     a->shadow_frame_count = LONG_MAX - 1;
@@ -379,7 +381,7 @@ static void test_hop_counter_saturation(void) {
     CHECK(a->shadow_frame_count == LONG_MAX, "shadow_frame_count stops at LONG_MAX");
     aec_reset(a);
     CHECK(a->frame_count == 0 && a->shadow_frame_count == 0, "saturated hop counters reset to zero");
-    aec_destroy(a);
+    test_aec_free(a);
 }
 
 /* The detectors take the shadow hop count as int. A count past INT_MAX must still read as
@@ -395,12 +397,12 @@ static void test_shadow_count_past_int_max(void) {
     AecConfig cfg;
     aec_config_from_level(&cfg, AEC_LEVEL_BALANCED, 16000);
     Aec *lo = NULL, *hi = NULL;
-    if ((lo = aec_create(&cfg)) == NULL || (hi = aec_create(&cfg)) == NULL) {
+    if ((lo = test_aec_new(&cfg)) == NULL || (hi = test_aec_new(&cfg)) == NULL) {
         CHECK(0, "shadow count past INT_MAX: create");
         return;
     }
     int hop = aec_hop_size(lo);
-    if (hop <= 0 || hop > 4096) { aec_destroy(lo); aec_destroy(hi); return; }
+    if (hop <= 0 || hop > 4096) { test_aec_free(lo); test_aec_free(hi); return; }
     lo->shadow_frame_count = 100000;
     /* Built through unsigned so a 32-bit long does not trip -Woverflow on this unreachable arm. */
     hi->shadow_frame_count = (long)((unsigned long)INT_MAX + 5ul);
@@ -423,8 +425,8 @@ static void test_shadow_count_past_int_max(void) {
     CHECK(memcmp(&lo->dt_analyzer.shadow_advantage, &hi->dt_analyzer.shadow_advantage, sizeof(float)) == 0 &&
           memcmp(&lo->dt_analyzer.dt_from_shadow, &hi->dt_analyzer.dt_from_shadow, sizeof(float)) == 0,
           "shadow count past INT_MAX: shadow double-talk state identical");
-    aec_destroy(lo);
-    aec_destroy(hi);
+    test_aec_free(lo);
+    test_aec_free(hi);
 }
 
 int main(void) {

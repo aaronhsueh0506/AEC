@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 #
 # docs_smoke.sh -- compile-and-run smoke test for the C sample embedded in ../STATIC_MEMORY.md, so the snippet cannot drift
-# from the aec_get_mem_size()/aec_init()/aec_destroy() signatures declared in ../include/aec.h.
+# from the aec_get_mem_size()/aec_init()/aec_uninit() signatures declared in ../include/aec.h.
 #
 # STATIC_MEMORY.md wraps the sample in HTML comment markers (<!-- docs-smoke:begin --> ... <!-- docs-smoke:end -->). This
 # script extracts what lies between them, strips the ```c fence lines, drops it into a generated main() that supplies the

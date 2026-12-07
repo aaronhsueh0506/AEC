@@ -8,6 +8,7 @@
  * calls hop by hop, and the carve of every instance kind ending exactly at aec_get_mem_size().
  *
  * Run from c_impl/:  make test-split-entry-2   (G2_VERBOSE=<file> writes every hop's unchained group hashes, G2_ONLY=<substring>) */
+#define AUDIO_LIB_BUILD   /* test: both lifecycle sets are declared in a HEAP_API=1 build */
 #include "aec.h"
 #include "aec_view_internal.h"
 #include "aec_res_internal.h"
@@ -47,6 +48,7 @@ static void apply_hook(const Aec* a, const void* view, int hop, const float* gx,
 #define G2_HOOK_APPLY(a, v, hop, gx, p1, p2, p3, p4) apply_hook((a), (v), (hop), (gx), (p1), (p2), (p3), (p4))
 
 #include "baseline2_mono.h"
+#include "aec_test_new.h"
 
 static int g2_step_ctx(Aec* a, const float* mic, const float* ref, G2View* v) {
     AecLinearViewFull lv; AecResidualViewFull rv;
@@ -180,7 +182,7 @@ static void check_pool_end(const AecTestCfg* cfg, const char* label) {
                 else (void)aec_process_linear(a, mic, ref);
             }
             aec_reset(a);
-            aec_destroy(a);
+            aec_uninit(a);
         }
     }
     for (size_t i = 0; i < GUARD; ++i) if (mem[sz + i] != 0xC5) { ok = 0; break; }
@@ -227,7 +229,7 @@ static void test_carve_end(void) {
         cfg.residual = AEC_RESIDUAL_FULL;
         CHECK(aec_get_mem_size(&cfg) == 0, "no-array: n_mics 4 has no pool size");
         CHECK(aec_init(&mem, sizeof mem, &cfg) == NULL, "no-array: aec_init refuses n_mics 4");
-        CHECK((heap = aec_create(&cfg)) == NULL, "no-array: aec_create refuses n_mics 4");
+        CHECK((heap = test_aec_new(&cfg)) == NULL, "no-array: aec_create refuses n_mics 4");
     }
 #else
     for (int g = 0; g < 3; ++g) {                                        /* arrays */

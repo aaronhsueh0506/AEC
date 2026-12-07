@@ -150,8 +150,6 @@ int    pbfdaf_init_static_follower_borrowed(PBFDAF* p, void* mem, size_t mem_siz
                                             float mu, float delta, int hop_size,
                                             int sample_rate, FftHandle* shared_fft,
                                             const PBFDAF* far_owner, const PbfdafScratch* scratch);
-/* Drops the borrowed shared_fft reference only. */
-void pbfdaf_free(PBFDAF* p);
 void pbfdaf_reset(PBFDAF* p);
 
 /* Adaptation-only wipe: taps (W) and far history (X_buf); the time-domain analysis buffers are
@@ -236,7 +234,6 @@ int    pbfdkf_init_static_borrowed(PBFDKF* p, void* mem, size_t mem_size,
                                    int block_size, int n_partitions,
                                    float mu, float delta, int hop_size,
                                    int sample_rate, FftHandle* shared_fft, const PbfdafScratch* scratch);
-void pbfdkf_free(PBFDKF* p);
 void pbfdkf_reset(PBFDKF* p);
 /* pbfdaf_reset_taps plus the error_psd re-arm. */
 void pbfdkf_reset_taps(PBFDKF* p);

@@ -16,6 +16,7 @@
  * UBSan: test/run_counter_saturation_ubsan.sh builds and runs this same source under -fsanitize=undefined
  * -fno-sanitize-recover=all and must exit 0 with no diagnostic.
  */
+#define AUDIO_LIB_BUILD   /* test: both lifecycle sets are declared in a HEAP_API=1 build */
 #include "aec.h"
 #include "aec_white_box.h"
 #include "aec_scale.h"
@@ -28,6 +29,7 @@
 #include <stdint.h>
 #include <limits.h>
 #include <math.h>
+#include "aec_test_new.h"
 
 /* ── tiny harness ─────────────────────────────────────────────────────── */
 static long g_checks = 0;
@@ -53,7 +55,7 @@ static void section_aec_level(void) {
     float *mic, *ref, *out;
 
     aec_config_from_level(&cfg, AEC_LEVEL_BALANCED, 16000);
-    CHECK((a = aec_create(&cfg)) != NULL, "aec_create succeeds");
+    CHECK((a = test_aec_new(&cfg)) != NULL, "aec_create succeeds");
     hop = aec_hop_size(a);
     mic = (float*)calloc((size_t)hop, sizeof(float));
     ref = (float*)calloc((size_t)hop, sizeof(float));
@@ -221,7 +223,7 @@ static void section_aec_level(void) {
               "pbfdkf call_counter: LONG_MAX -> LONG_MAX (no-op, no wrap)");
     }
 
-    aec_destroy(a);
+    test_aec_free(a);
     free(mic); free(ref); free(out);
     printf("section_aec_level: done (%ld checks so far, %ld fails)\n", g_checks, g_fails);
 }

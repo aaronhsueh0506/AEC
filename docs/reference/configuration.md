@@ -13,7 +13,7 @@ cfg.enable_cng = 0;                                       /* 只覆寫你真的�
 `aec_config_from_level()` 先把整個結構歸零，再填 `sample_rate`、該取樣率的產品 `fft_size`、`level` 與其餘欄位的預設值；
 列舉範圍外的 level 讀作 `AEC_LEVEL_BALANCED`。自己手動填一個未初始化的 `AecConfig` 幾乎一定會被驗證擋下，
 而歸零的結構等於 `AEC_LEVEL_MILD`（level 0）。取樣率不是 8000／16000／48000 時（含 0 與負值），
-`fft_size` 是 `0`，`aec_get_mem_size()` 回傳 0、`aec_init()` 回傳 NULL、`aec_create()` 回傳 NULL；函式本身不會溢位或中止。
+`fft_size` 是 `0`，`aec_get_mem_size()` 回傳 0、`aec_init()` 回傳 NULL；函式本身不會溢位或中止。
 
 **其餘一切都不是呼叫端的設定。** 濾波器長度（52 ms；48 kHz 為 64 ms）、步進、shadow filter、高通、飽和偵測、
 各偵測器門檻、延遲估計的時間常數、抑制器的 floor 值等，全部由函式庫依 `(sample_rate, fft_size, n_mics, level)`
@@ -74,7 +74,7 @@ shadow filter 佔 27,888 B（16 kHz/256，見 [§4](lifecycle.md#4-生命週期)
 
 | 欄位 | 型別 | 預設 | 允許範圍 | 說明／何時調整 |
 |---|---|---:|---|---|
-| `delay_mode` | `AecDelayMode` | `AEC_DELAY_MATCHED` | `MATCHED` / `FIXED` / `EXTERNAL_ALIGNED` | **對齊方式的唯一真實來源**（見 [§3](../c_user_manual_zh_TW.md#延遲契約) 延遲契約的三態表）。init 時決定、instance 存活期間不可變（各 mode 的 pool 佈局不同，要改必須 destroy + 重新 init）。非法組合一律拒絕。 |
+| `delay_mode` | `AecDelayMode` | `AEC_DELAY_MATCHED` | `MATCHED` / `FIXED` / `EXTERNAL_ALIGNED` | **對齊方式的唯一真實來源**（見 [§3](../c_user_manual_zh_TW.md#延遲契約) 延遲契約的三態表）。init 時決定、instance 存活期間不可變（各 mode 的 pool 佈局不同，要改必須 `aec_uninit` 後重新 init）。非法組合一律拒絕。 |
 | `fixed_delay_samples` | `int` | `-1` | `-1`，或 `FIXED` 時 0 – `120 × sample_rate` | **只在 `FIXED` 有意義**：bring-up 量測到的系統延遲，單位是 native-rate sample。其他 mode 必須維持 `-1`（帶值會被拒絕，不會被忽略）。它同時**決定參考環形緩衝的大小**：`FIXED` 只配置 `fixed_delay_samples + hop_size` 個 sample（緊上界，見 [§4](lifecycle.md#4-生命週期) 記憶池表的公式）。 |
 | `delay_num_filters` | `int` | `5` | 1 – 5（**只在 `MATCHED`**；其他 mode 必須維持 5） | Matched-filter bank 大小（決定記憶體與可搜尋的延遲範圍）。可靠搜尋上限隨之縮小：n=1→125ms／2→221ms／3→317ms／4→413ms／5→509ms；每少一組省 ~4.2 MMAC/s 的搜尋算力（每 hop 全速分析時），**並省 11,264 B 記憶池（單通道 MATCHED，48 kHz 為 23,552 B；陣列的共用 estimator 為 5,120 B）**（bank、render ring、兩個 histogram 都依 n 從記憶池切出，見 [§4](lifecycle.md#4-生命週期) 記憶池表）。縮小的正確場景是**上游已先提供 coarse-compensated far**（HAL/系統層自行移除 bulk delay 後才餵進來）、matched filter 只需追殘差的 `MATCHED` 部署——注意這與 `FIXED` 無關：`FIXED`（`fixed_delay_samples`）根本不建 matched filter，`EXTERNAL_ALIGNED` 連 estimator/ring 都沒有。bench/dataset 一律維持 5（見 `delay_estimator_design_zh_TW.md` §5）。`FIXED` / `EXTERNAL_ALIGNED` 根本沒有 matched filter，改這個值會被拒絕（不是忽略）；`0` 在任何 mode 都是錯誤，不是「關閉延遲估計」的入口。 |
 
@@ -155,7 +155,7 @@ void aec_get_last_timing(const Aec* a, AecStageTiming* out);
 五者**刻意不等於**整個呼叫：餘額是 `res_us` 收尾之後才跑的 per-sample power
 EMA 與收斂偵測。要呈現完整分解的呼叫端得自己把餘額算出來。
 
-每次 `aec_process*()` 在引數檢查之後清零，所以一個 hop 只會回報它真的跑到的階段；被引數檢查拒絕（NULL、已銷毀 handle、非有限樣本）的呼叫不動記錄。
+每次 `aec_process*()` 在引數檢查之後清零，所以一個 hop 只會回報它真的跑到的階段；被引數檢查拒絕（NULL、已結束 handle、非有限樣本）的呼叫不動記錄。
 解析度是微秒，低於 1 µs 的階段會讀到 0。
 
 #### 預設開啟
@@ -251,12 +251,12 @@ int aec_get_mem_breakdown(const AecConfig* cfg, AecMemBreakdown* out);
 
 | 欄位 | 型別 | 預設 | 允許範圍 | 說明 |
 |---|---|---:|---|---|
-| `n_mics` | `int` | `1` | `1` 或 `AEC_ARRAY_MICS`（4） | `4` 建出四麥克風陣列實例：四條 lane、共用 delay 估計器與對齊後 far、融合緩衝都在同一塊記憶池，一次 `aec_init()`（或 `aec_create()`）。呼叫序列見 [§8.8](integration.md#88-麥克風陣列實例n_mics--4)。建立時，不可變。 |
+| `n_mics` | `int` | `1` | `1` 或 `AEC_ARRAY_MICS`（4） | `4` 建出四麥克風陣列實例：四條 lane、共用 delay 估計器與對齊後 far、融合緩衝都在同一塊記憶池，一次 `aec_init()`。呼叫序列見 [§8.8](integration.md#88-麥克風陣列實例n_mics--4)。建立時，不可變。 |
 | `capture_proxy_channel` | `int` | `0` | `0` – 3（單聲道必須是 0） | 共用 delay 估計器的 capture 輸入取哪一路麥克風；`delay_backward_quarantine_*` 也以這一路 lane 的消除狀態為準。 |
 | `delay_backward_quarantine_enabled` | `int` | `0` | 0 / 1（單聲道必須是 0） | 只在 `MATCHED` 有意義。比目前 delay 更早的新估計，在 capture-proxy lane 仍在消除期間先保留 `delay_backward_quarantine_s` 秒再採用；消除失效就立刻採用。前向移動與首次取得不受影響。 |
 | `delay_backward_quarantine_s` | `float` | `1.0` | 0 – 3600 | 上一項的保留時間（秒），建立時換算成 hop 數（下限 1）。 |
 
-以 `make AEC_NO_ARRAY=1` 建置的單聲道函式庫沒有陣列實例：`n_mics` 不是 1 時 `aec_get_mem_size()` 回 0、`aec_init()` 回 NULL、`aec_create()` 回 NULL，`aec_get_array()` 與 `aec_array_*()` 診斷函式不存在（呼叫即連結錯誤）。flag 折進 config hash，與一般建置各有自己的 `bin/<backend>-<hash>/`；實測 `libaec.a` 的 `__TEXT` 減少約 24 kB（SIMD=1，167,730 → 143,686 B；SIMD=0 為 147,482 → 125,694 B；預設建置，階段計時開）。
+以 `make AEC_NO_ARRAY=1` 建置的單聲道函式庫沒有陣列實例：`n_mics` 不是 1 時 `aec_get_mem_size()` 回 0、`aec_init()` 回 NULL，`aec_get_array()` 與 `aec_array_*()` 診斷函式不存在（呼叫即連結錯誤）。flag 折進 config hash，與一般建置各有自己的 `bin/<backend>-<hash>/`；實測 `libaec.a` 的 `__TEXT` 減少約 24 kB（SIMD=1，167,730 → 143,686 B；SIMD=0 為 147,482 → 125,694 B；預設建置，階段計時開）。
 
 陣列實例對既有欄位的規則：
 

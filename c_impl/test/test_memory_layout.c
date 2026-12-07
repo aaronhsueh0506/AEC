@@ -1,4 +1,5 @@
 /* Pool size, final carve position, and tail guard across optional allocations. */
+#define AUDIO_LIB_BUILD   /* test: both lifecycle sets are declared in a HEAP_API=1 build */
 #include "aec.h"
 #include "aec_white_box.h"
 #include "aec_test_tuning.h"
@@ -244,7 +245,9 @@ static int check_array_toggles(void) {
         if (run_array_hops(a, modes[m], weights, hop, &rng, 60)) bad = 1;
         aec_reset(a);
         if (run_array_hops(a, modes[m], weights, hop, &rng, 10)) bad = 1;
-        aec_destroy(a);
+        if (aec_set_level(a, (AecLevel)(checked % 3)) != 0) bad = 1;   /* a level change keeps the size uninit wipes */
+        aec_uninit(a);
+        for (i = 0; i < need; ++i) if (pool[i] != 0) bad = 1;          /* uninit zeroes exactly the bytes init used */
         for (i = need; i < need + 64u; ++i) if (pool[i] != 0xA5) bad = 1;
         free(weights);
         free(pool);
@@ -260,7 +263,7 @@ static int check_array_toggles(void) {
 }
 #endif /* !AEC_NO_ARRAY */
 
-/* The entry points refuse a destroyed single-channel handle (its pool is still alive): process calls answer AEC_ERR_ARG, and
+/* The entry points refuse an ended single-channel handle (its pool is still alive): process calls answer AEC_ERR_ARG, and
  * aec_get_linear() leaves struct_size set and every other byte zero. Returns nonzero on a violation. */
 static int check_destroyed_single(Aec* a) {
     static float mic[4096], ref[4096];
@@ -344,7 +347,10 @@ int main(void) {
         int failed = end != pool + need;
         for (size_t i = need; i < need + 64u; ++i)
             if (pool[i] != 0xA5) failed = 1;
-        aec_destroy(a);
+        if (aec_set_level(a, (AecLevel)(checked % 3)) != 0) failed = 1;
+        aec_uninit(a);
+        for (size_t i = 0; i < need; ++i)
+            if (pool[i] != 0) failed = 1;
         if (check_destroyed_single(a)) failed = 1;
         for (size_t i = need; i < need + 64u; ++i)
             if (pool[i] != 0xA5) failed = 1;

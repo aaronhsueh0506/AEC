@@ -4,6 +4,7 @@
 
 `aec_wav` 是**示範與驗證工具**，不是交付的函式庫介面。它的旗標與 C API 沒有一對一
 關係，正式整合請用 [§2](../c_user_manual_zh_TW.md#2-quick-start) – [§8](integration.md#8-進階整合-seam) 的 API。
+它用預設那組生命週期函式（`aec_get_mem_size`／`aec_init`／`aec_uninit`），所以 `make HEAP_API=1` 的建置只產出函式庫、不建 `aec_wav`。
 
 ```bash
 make -C c_impl                                     # 建置（產出 aec_wav）
@@ -36,12 +37,12 @@ BIN="$(make -s -C c_impl print-bin-dir)"
 > CLI 驗證就直接寫入 `AecConfig`**——`aec_resolve()` 是唯一的範圍與
 > mode／欄位相容性權威（[§6](configuration.md#6-aecconfig-完整參考)），CLI 不做第二次檢查也不做 clamp。組合非法
 > 時（例如 `--fixed-delay` 給負值、`--delay-mode fixed` 沒給 `--fixed-delay`、
-> `--delay-mode external` 卻改了 `--delay-num-filters`）`aec_create()` 會
+> `--delay-mode external` 卻改了 `--delay-num-filters`）`aec_init()` 會
 > fail-fast 印出訊息後以離開碼 4 結束，不會被靜默忽略或改成別的設定。
 
 ### `--print-mem-size` 輸出
 
-不寫輸出檔、不 `aec_create()` 一個真正的實例，只呼叫 `aec_get_mem_breakdown()`
+不寫輸出檔、不 `aec_init()` 一個真正的實例，只呼叫 `aec_get_mem_breakdown()`
 （[§6.7](configuration.md#67-靜態記憶體拆解aec_get_mem_breakdown)）後印一行到 **stdout**（其餘旗標一律印到 stderr）：
 
 ```text
@@ -53,7 +54,7 @@ mem: sr=16000 fft=256 hop=128 mode=matched n=5 fixed_delay_samples=-1 total_byte
 byte 數、`delay_aec_get_mem_size()` 回傳的 estimator byte 數（非 `matched`
 時為 0）、對齊環形緩衝的 byte 數（`external` 時為 0）。三個 byte 欄位與 [§4](lifecycle.md#4-生命週期)
 表格是同一個 `aec_get_mem_breakdown()` 呼叫算出來的，數字對不上就是文件
-過期，以實際輸出為準。組合非法時走與 `aec_create()` 相同的 fail-fast 路徑
+過期，以實際輸出為準。組合非法時走與 `aec_init()` 相同的 fail-fast 路徑
 （離開碼 4），不會印出任何 `mem:` 行。
 
 ```bash

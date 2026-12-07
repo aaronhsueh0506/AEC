@@ -37,17 +37,17 @@
 <!-- stats:begin -->
 | key | 數值 | 說明 |
 |---|---|---|
-| `c_src_total` | 527 | `src/` 下 `.c` 的 C 函式總數（唯一 (檔, 函式名)） |
+| `c_src_total` | 525 | `src/` 下 `.c` 的 C 函式總數（唯一 (檔, 函式名)） |
 | `c_src_mirror` | 222 | 關係為 mirror |
 | `c_src_partial` | 124 | 關係為 partial |
-| `c_src_c_only` | 181 | 關係為 C-only（含 22 個 `aec_testing_*` 測試鉤子） |
+| `c_src_c_only` | 179 | 關係為 C-only（含 22 個 `aec_testing_*` 測試鉤子） |
 | `c_src_unknown` | 0 | 關係為 未能判斷 |
 | `c_hdr_total` | 2 | `include/internal/` 下 header 內 static inline 函式總數（規則 2；共用 SIMD 核心不列入） |
 | `c_hdr_c_only` | 1 | 其中 C-only |
 | `c_hdr_mapped` | 1 | 其中 mirror 或 partial |
-| `c_total` | 529 | C 函式合計（src 加 header） |
+| `c_total` | 527 | C 函式合計（src 加 header） |
 | `c_mapped` | 347 | 已對應（mirror 加 partial）合計 |
-| `c_c_only` | 182 | C-only 合計 |
+| `c_c_only` | 180 | C-only 合計 |
 | `c_unknown` | 0 | 未能判斷 合計 |
 | `inferred` | 28 | 關係說明以「推定：」開頭的列（已含在上列 mirror／partial 內） |
 | `py_total` | 576 | Python 符號總數（規則 4） |
@@ -208,7 +208,8 @@
 | `src/aec.c:aec_lane_process_residual` | — | C-only（陣列 lane 的後級 stage：遠端頻譜相同時取 lane 0 的遠端 PSD、縮放後的 render 區塊與活動判定；收尾檢查不通過時回 `AEC_ERR_DSP`，由陣列重設） | — | `ctest:test_aec_array_flow.c`<br>`ctest:test_aec_array.c`<br>`ctest:test_dsp_refusal.c` |
 | `src/aec.c:aec_lane_adopt_far_analysis` | — | C-only（把 lane 0 的 RSA 計數器與噪聲底限複製給一條一直沿用 lane 0 結果、自身狀態落後的 lane，讓它之後自己更新） | — | `ctest:test_aec_array_flow.c` |
 | `src/aec.c:aec_lane_far_history_equal` | — | C-only（兩條 lane 的遠端歷史（main／shadow 的 far_buffer 與前一 hop 的功率譜）是否位元相同；陣列用它判定誰還能沿用 lane 0 的遠端分析） | — | `ctest:test_aec_array_flow.c` |
-| `src/aec.c:aec_destroy` | — | C-only（Python 無手動釋放；堆積實例釋放整塊記憶體） | — | `ctest:test_lifecycle.c` |
+| `src/aec.c:aec_destroy` | — | C-only（只在 `HEAP_API=1` 編譯；Python 無手動釋放；`aec_create` 實例釋放整塊記憶體） | — | `ctest:test_lifecycle.c` |
+| `src/aec.c:aec_uninit` | — | C-only（結束 `aec_init` 實例：以存下的設定重算池大小並清零，接受 NULL；記憶體由呼叫端釋放；Python 無手動釋放） | — | `ctest:test_lifecycle.c`<br>`ctest:test_memory_layout.c` |
 | `src/aec.c:aec_hop_size` | `modules/orchestrator.py:AEC.hop_size` | mirror | — | — |
 | `src/aec.c:aec_bump_delay_generation` | — | C-only（AecLinearView 的對齊世代記號） | D-12 | `ctest:test_linear_context.c` |
 | `src/aec.c:aec_far_fft_real_compute_count` | — | C-only（遠端 FFT 共用的計數儀表） | D-12 | `ctest:test_shared_far_spec.c` |
@@ -361,7 +362,6 @@
 | `src/pbfdkf.c:pbfdaf_init_static_follower_borrowed` | — | C-only（`pbfdaf_init_static_follower` 的借用形式：暫存列與常數窗表指向 `PbfdafScratch`，不自己切；陣列的 lane 用） | — | `ctest:test_aec_array.c`<br>`ctest:test_memory_layout.c` |
 | `src/pbfdkf.c:pbfdaf_mem_size_impl` | — | C-only（濾波器 pool 位元組數：一般與 follower 兩種配置共用；Python 沒有 pool） | — | `ctest:test_memory_layout.c` |
 | `src/pbfdkf.c:pbfdaf_init_impl` | — | C-only（濾波器在 pool 內的建構：`pbfdaf_init_static` 與 `pbfdaf_init_static_follower` 共用；Python 沒有 pool） | — | `ctest:test_memory_layout.c`<br>`ctest:test_shared_fft_handle.c` |
-| `src/pbfdkf.c:pbfdaf_free` | — | C-only（只放掉借用的共用 FFT 參考；池與 FFT 都屬於呼叫端） | — | `ctest:test_config_validation.c` |
 | `src/pbfdkf.c:pbfdaf_reset_taps` | `modules/filters.py:PBFDAF.reset_taps` | mirror | T-03 | — |
 | `src/pbfdkf.c:pbfdaf_clear_far_history` | `modules/filters.py:PBFDAF.reset_taps` | partial（推定：`reset_taps` 的遠端頻譜歷史清除半段） | T-03 | — |
 | `src/pbfdkf.c:pbfdaf_reset` | `modules/filters.py:PBFDAF.reset` | mirror | T-03 | `ctest:test_shared_far_spec.c` |
@@ -378,7 +378,6 @@
 | `src/pbfdkf.c:pbfdkf_init_static` | `modules/filters.py:PBFDKF.__init__` | partial（推定：靜態記憶體池路徑） | T-03 | `ctest:test_shared_fft_handle.c`<br>`ctest:test_config_validation.c` |
 | `src/pbfdkf.c:pbfdkf_init_impl` | — | C-only（`pbfdkf_init_static` 與借用形式共用的建構；Python 沒有 pool） | — | `ctest:test_memory_layout.c`<br>`ctest:test_config_validation.c` |
 | `src/pbfdkf.c:pbfdkf_init_static_borrowed` | — | C-only（`pbfdkf_init_static` 的借用形式：暫存列與常數窗表指向 `PbfdafScratch`；陣列的 lane 用） | — | `ctest:test_aec_array.c`<br>`ctest:test_memory_layout.c` |
-| `src/pbfdkf.c:pbfdkf_free` | — | C-only（只放掉借用的共用 FFT 參考；池與 FFT 都屬於呼叫端） | — | `ctest:test_config_validation.c` |
 | `src/pbfdkf.c:pbfdkf_rearm_kalman` | `modules/filters.py:PBFDKF._rearm_kalman` | partial（C 只重設 error_psd；Python 另重設 R、Q） | T-03 | — |
 | `src/pbfdkf.c:pbfdkf_reset` | `modules/filters.py:PBFDKF.reset` | mirror | T-03 | — |
 | `src/pbfdkf.c:pbfdkf_reset_taps` | `modules/filters.py:PBFDKF.reset_taps` | mirror | T-03 | — |
@@ -749,7 +748,6 @@
 | `src/aec_array.c:aec_array_impl_apply_gain` | — | C-only（陣列實例的 `aec_apply_gain` 實作：融合底座乘單一 `G_res`，可帶外部增益） | — | `ctest:test_aec_array.c`<br>`ctest:test_aec_array_flow.c` |
 | `src/aec_array.c:aec_array_impl_config_ok` | — | C-only（陣列設定的合法性檢查（`n_mics`、`residual` 不可為 OFF、capture_proxy 範圍、三個產品格點，以及導出的 lane 設定可解析）；單通道只檢查隔離欄位） | — | `ctest:test_aec_array.c`<br>`ctest:test_aec_array_flow.c` |
 | `src/aec_array.c:aec_array_impl_debug_status` | — | C-only（陣列實例的 `aec_debug_status` 實作：以 lane 0 為底，覆寫共用 delay 狀態、最大 windowed ERLE 與 duty 計數） | — | `ctest:test_aec_array.c`<br>`ctest:test_aec_array_flow.c` |
-| `src/aec_array.c:aec_array_impl_destroy` | — | C-only（陣列實例的釋放（逐 lane 銷毀；堆積實例釋放整塊記憶體，池實例只清 ready 旗標）；Python 無手動釋放） | — | `ctest:test_aec_array.c`<br>`ctest:test_aec_array_flow.c` |
 | `src/aec_array.c:aec_array_impl_far_fft_count` | — | C-only（陣列實例的 `aec_far_fft_real_compute_count` 實作：四條 lane 計數的飽和總和；遠端 FFT 計數儀表） | — | `ctest:test_aec_array.c`<br>`ctest:test_aec_array_flow.c` |
 | `src/aec_array.c:aec_array_impl_get_linear` | — | C-only（陣列實例的 `aec_get_linear` 實作：以 lane 0 的線性檢視為底，對齊遠端、世代與 delay 欄位改用共用值） | — | `ctest:test_aec_array.c`<br>`ctest:test_aec_array_flow.c` |
 | `src/aec_array.c:aec_array_impl_get_mem_breakdown` | — | C-only（陣列實例的靜態記憶體分項（估計器、ring、lane、融合）） | — | `ctest:test_aec_array.c`<br>`ctest:test_aec_array_flow.c` |

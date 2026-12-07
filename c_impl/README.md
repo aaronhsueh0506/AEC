@@ -14,6 +14,7 @@ make            # → bin/<backend>-<config-hash>/aec_wav (CLI binary)
 make lib        # → bin/<backend>-<config-hash>/libaec.a (static library)
 make SIMD=0     # force every optional SIMD path (including matched filter) to scalar
 make PROFILE=0  # build without the per-hop stage timing (on by default; aec_get_last_timing() then reads 0)
+make lib HEAP_API=1  # libaec.a whose header declares aec_create()/aec_destroy() instead of aec_get_mem_size()/aec_init()/aec_uninit() (default 0; the CLI is not built)
 make clean
 ```
 
@@ -97,7 +98,7 @@ it builds that archive, scans it and a minimal linked consumer for stdio symbols
 ### Single-channel library (`AEC_NO_ARRAY=1`)
 
 `make lib AEC_NO_ARRAY=1` builds a `libaec.a` without the four-microphone array instance: `src/aec_array.c` and `src/aec_res.c` are not compiled
-(`-DAEC_NO_ARRAY`), `AecConfig.n_mics` other than 1 is refused (`aec_get_mem_size()` 0, `aec_init()` NULL, `aec_create()` NULL), and
+(`-DAEC_NO_ARRAY`), `AecConfig.n_mics` other than 1 is refused (`aec_get_mem_size()` 0, `aec_init()` NULL), and
 `aec_get_array()` and the `aec_array_*()` diagnostics are not defined. Everything single-channel behaves byte for byte as in the full library. On the host
 the archive's `__TEXT` drops by about 24 kB at `SIMD=1` (167,730 -> 143,686 B) and 22 kB at `SIMD=0` (147,482 -> 125,694 B) in the default build (stage timing on); measured as `size "$(make -s print-lib-path [SIMD=0] [AEC_NO_ARRAY=1])" | awk 'NR>1{t+=$1} END{print t}'` after `make lib` with the same flags (Apple clang, arm64). The flag is part of the config hash, so the
 two builds keep separate `obj/` and `bin/` directories; the array-only test targets print "SKIPPED" under it. Consumers pass it through to this build
@@ -117,10 +118,10 @@ unconditionally (see `include/internal/delay_aec.h`).
 
 The **FFT backend is NE10 (ARM NEON, float32)**; the FFT wrapper and the NE10
 backend live in the shared `audiolib` layer (a sibling repo). It is the only
-backend (`make BACKEND=ne10`, the default), used by both the malloc path and the
-caller-pool path (`aec_get_mem_size`/`aec_init`), and differs from numpy's fp64
-`np.fft` by float32 precision. The static path is byte-equal to the malloc path
-(`test_static_aec.c`).
+backend (`make BACKEND=ne10`, the default), used by both lifecycle sets, and differs
+from numpy's fp64 `np.fft` by float32 precision. An instance in a caller pool is
+byte-equal to one in its own heap block (`test_static_aec.c`; `aec_create` in a
+`HEAP_API=1` build).
 
 **Test tiers** (run from `c_impl/`; failures are collected and listed at the end):
 
@@ -199,8 +200,8 @@ caller-pool path (`aec_get_mem_size`/`aec_init`), and differs from numpy's fp64
   structure at each of the four whitelisted grids (8k/256, 16k/256, 16k/512,
   48k/1024): synthesis-window COLA, impulse-through-linear and
   impulse-through-full-post-chain convergence, `aec_get_mem_size`
-  monotonicity/level-invariance, `aec_init` (pool) byte-equal to `aec_create`
-  (heap), and that `shadow_err_alpha`/`warmup_frames`/`epc_hangover`/
+  monotonicity/level-invariance, `aec_init` (pool) byte-equal to the build's
+  own lifecycle set, and that `shadow_err_alpha`/`warmup_frames`/`epc_hangover`/
   `ne_recent_hold`/`filter_misadjustment_{stable,hangover}_frames`/
   `EPV_FAST_TC`/`EPV_SLOW_TC` cover approximately the same wall-clock duration
   at every grid.
@@ -228,17 +229,18 @@ For embedded targets, build one pool and place the whole instance in it:
 ```c
 size_t bytes = aec_get_mem_size(&cfg);   /* query at runtime; size is backend/config dependent */
 void*  pool  = your_static_alloc(bytes); /* MUST be 16-byte aligned (posix_memalign, etc.) */
-Aec*   a     = aec_init(pool, bytes, &cfg);  /* NULL on failure; byte-equal to aec_create output */
+Aec*   a     = aec_init(pool, bytes, &cfg);  /* NULL on failure */
 /* ... aec_process(a, ...) ... */
-aec_destroy(a);   /* pool instance: releases nothing (marks the handle destroyed); idempotent */
+aec_uninit(a);    /* zeroes the bytes aec_init used; NULL-safe, a second call does nothing */
 free(pool);
 ```
 
-`aec_init` returns a pointer into `pool` (not an out-param) and is byte-equal to
-the malloc path (`test_static_aec.c`). Both memory models ship in the same
-library: `aec_create` (heap) and `aec_get_mem_size`/`aec_init` (caller pool) are
-always compiled and selected at runtime; which constructor you call is the only
-switch. The single NE10 R2C/C2R twiddle config of the one FFT handle shared by the
+`aec_init` returns a pointer into `pool` (not an out-param); the output does not
+depend on where the pool lives (`test_static_aec.c`). A build has one lifecycle
+set: the default one is `aec_get_mem_size`/`aec_init`/`aec_uninit` (caller pool;
+`aec_uninit` of an array instance also ends its lanes, shared delay estimator and FFT, one call), and
+`make HEAP_API=1` declares `aec_create`/`aec_destroy` (heap) instead, with no pool
+functions; the two sets are not mixed. The single NE10 R2C/C2R twiddle config of the one FFT handle shared by the
 post-filter, main, shadow and observer filters (`test/test_shared_fft_handle.c`) is
 carved from `pool` (vendored patch P0001, see
 audiolib/common/lib/ne10/VENDORED.md), so the static path is heap-free —

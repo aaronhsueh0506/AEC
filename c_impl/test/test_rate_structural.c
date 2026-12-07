@@ -29,6 +29,7 @@
  * Run:
  *   ./bin/test_rate_structural
  */
+#define AUDIO_LIB_BUILD   /* test: both lifecycle sets are declared in a HEAP_API=1 build */
 #include "aec.h"
 #include "aec_white_box.h"
 #include "aec_pool_test_util.h"
@@ -41,6 +42,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "aec_test_new.h"
 
 static int g_fail = 0;
 static int g_pass = 0;
@@ -179,7 +181,7 @@ static void run_impulse_test(int res_enabled, const char *label) {
         cfg.enable_cng = 0;   /* deterministic -- no dither noise floor */
 
         Aec *aec = NULL;
-        int rc = ((aec = aec_create(&cfg)) ? 0 : -1);
+        int rc = ((aec = test_aec_new(&cfg)) ? 0 : -1);
         snprintf(what, sizeof(what), "sr=%d %s: aec_create() for impulse test", sr, label);
         CHECK(rc == 0, what);
         if (rc != 0) continue;
@@ -237,7 +239,7 @@ static void run_impulse_test(int res_enabled, const char *label) {
                  sr, label, ratio);
         CHECK(ratio <= 0.5, what);
 
-        aec_destroy(aec);
+        test_aec_free(aec);
         free(far); free(mic); free(out); free(far_hist);
     }
 }
@@ -283,15 +285,15 @@ static void test_res_context_wola_identity(void) {
             cfg.t.enable_highpass = 0;
             cfg.t.enable_saturation = 0;
 
-            int rc = rd ? ((aec = aec_tcfg_create(&cfg)) ? 0 : -1) : -1;
-            if (rc == 0) fft = fft_create(fft_size);
+            int rc = rd ? ((aec = aec_tcfg_new(&cfg)) ? 0 : -1) : -1;
+            if (rc == 0) fft = test_fft_new(fft_size);
             snprintf(what, sizeof(what),
                      "sr=%d fft=%d shadow=%d: construct WOLA seam test",
                      sr, fft_size, shadow);
             CHECK(rc == 0 && fft != NULL, what);
             if (rc != 0 || !fft) {
-                if (rc == 0) aec_destroy(aec);
-                fft_destroy(fft);
+                if (rc == 0) test_aec_free(aec);
+                test_fft_free(fft);
                 continue;
             }
 
@@ -364,8 +366,8 @@ static void test_res_context_wola_identity(void) {
             CHECK(context_valid && max_sum_error <= 1e-6f, what);
 
             free(far); free(mic); free(out); free(previous); free(ifft); free(ola);
-            fft_destroy(fft);
-            aec_destroy(aec);
+            test_fft_free(fft);
+            test_aec_free(aec);
         }
     }
 }
@@ -408,16 +410,16 @@ static void test_residual_estimate_matches_baseline(void) {
             cfg.t.enable_highpass = 0;
             cfg.t.enable_saturation = 0;
 
-            int rc_base = ((base = aec_tcfg_create(&cfg)) ? 0 : -1);
+            int rc_base = ((base = aec_tcfg_new(&cfg)) ? 0 : -1);
             cfg.c.residual = AEC_RESIDUAL_ESTIMATE;
-            int rc_spatial = ((spatial = aec_tcfg_create(&cfg)) ? 0 : -1);
+            int rc_spatial = ((spatial = aec_tcfg_new(&cfg)) ? 0 : -1);
             snprintf(what, sizeof(what),
                      "sr=%d fft=%d shadow=%d: construct FULL / ESTIMATE pair",
                      sr, fft_size, shadow);
             CHECK(rc_base == 0 && rc_spatial == 0, what);
             if (rc_base != 0 || rc_spatial != 0) {
-                if (rc_base == 0) aec_destroy(base);
-                if (rc_spatial == 0) aec_destroy(spatial);
+                if (rc_base == 0) test_aec_free(base);
+                if (rc_spatial == 0) test_aec_free(spatial);
                 continue;
             }
 
@@ -544,8 +546,8 @@ static void test_residual_estimate_matches_baseline(void) {
             CHECK(valid && out_identical, what);
 
             free(far); free(mic); free(out_base); free(out_spatial);
-            aec_destroy(base);
-            aec_destroy(spatial);
+            test_aec_free(base);
+            test_aec_free(spatial);
         }
     }
 }
@@ -576,14 +578,14 @@ static void test_suppression_gain_dne_prefix_matches_get_gain(void) {
         cfg.enable_cng = 0;
         cfg.delay_mode = AEC_DELAY_EXTERNAL_ALIGNED;
 
-        int rc_full = ((full = aec_create(&cfg)) ? 0 : -1);
-        int rc_prefix = ((prefix_only = aec_create(&cfg)) ? 0 : -1);
+        int rc_full = ((full = test_aec_new(&cfg)) ? 0 : -1);
+        int rc_prefix = ((prefix_only = test_aec_new(&cfg)) ? 0 : -1);
         snprintf(what, sizeof(what),
                  "sr=%d fft=%d: construct DNE-prefix pair", sr, fft_size);
         CHECK(rc_full == 0 && rc_prefix == 0, what);
         if (rc_full != 0 || rc_prefix != 0) {
-            if (rc_full == 0) aec_destroy(full);
-            if (rc_prefix == 0) aec_destroy(prefix_only);
+            if (rc_full == 0) test_aec_free(full);
+            if (rc_prefix == 0) test_aec_free(prefix_only);
             continue;
         }
         /* dne_use_during_initial_phase=1 in balanced makes trigger_initial_
@@ -663,8 +665,8 @@ static void test_suppression_gain_dne_prefix_matches_get_gain(void) {
         CHECK(valid && trig_identical && hold_identical && state_identical, what);
 
         free(nearend); free(echo); free(echo_unb); free(cn); free(render_block);
-        aec_destroy(full);
-        aec_destroy(prefix_only);
+        test_aec_free(full);
+        test_aec_free(prefix_only);
     }
 }
 
@@ -686,7 +688,7 @@ static void test_static_pool_matches_heap(void) {
         cfg.enable_cng = 0;   /* deterministic */
 
         Aec *aec_heap = NULL;
-        int rc = ((aec_heap = aec_create(&cfg)) ? 0 : -1);
+        int rc = ((aec_heap = test_aec_new(&cfg)) ? 0 : -1);
         snprintf(what, sizeof(what), "sr=%d fft=%d: aec_create() for static-vs-heap test", sr, fft_size);
         CHECK(rc == 0, what);
         if (rc != 0) continue;
@@ -696,7 +698,7 @@ static void test_static_pool_matches_heap(void) {
         Aec *aec_static = aec_init(pool, pool_sz, &cfg);
         snprintf(what, sizeof(what), "sr=%d fft=%d: aec_init() for static-vs-heap test", sr, fft_size);
         CHECK(aec_static != NULL, what);
-        if (!aec_static) { aec_destroy(aec_heap); free(pool); continue; }
+        if (!aec_static) { test_aec_free(aec_heap); free(pool); continue; }
 
         int hop = aec_hop_size(aec_heap);
         float *far = (float*)malloc((size_t)hop * sizeof(float));
@@ -720,8 +722,8 @@ static void test_static_pool_matches_heap(void) {
                  sr, fft_size, N_HOPS);
         CHECK(!mismatch, what);
 
-        aec_destroy(aec_heap);
-        aec_destroy(aec_static);   /* frees nothing for a pool instance */
+        test_aec_free(aec_heap);
+        aec_uninit(aec_static);   /* frees nothing for a pool instance */
         free(pool); free(far); free(mic); free(out_heap); free(out_static);
     }
 }
@@ -801,7 +803,7 @@ static void test_top_level_constant_retiming(void) {
 
         Aec *aec = NULL;
         char what[128];
-        int rc = ((aec = aec_create(&cfg)) ? 0 : -1);
+        int rc = ((aec = test_aec_new(&cfg)) ? 0 : -1);
         snprintf(what, sizeof(what), "sr=%d fft=%d: aec_create() for retiming test", sr, fft);
         CHECK(rc == 0, what);
         if (rc != 0) continue;
@@ -831,7 +833,7 @@ static void test_top_level_constant_retiming(void) {
         double tc_slow = -(hop_ms / 1000.0) / log((double)aec->epc.epv_slow_tc) * 1000.0;
         check_close("EPV_SLOW_TC (TC)", sr, fft, tc_slow, 9995.0, ALPHA_TOL);
 
-        aec_destroy(aec);
+        test_aec_free(aec);
     }
 
     /* ne_recent_sustain stays the untouched literal 3 at every grid --
@@ -897,7 +899,7 @@ static void test_adaptation_constant_retiming(void) {
 
         Aec *aec = NULL;
         char what[160];
-        int rc = ((aec = aec_create(&cfg)) ? 0 : -1);
+        int rc = ((aec = test_aec_new(&cfg)) ? 0 : -1);
         snprintf(what, sizeof(what),
                  "sr=%d fft=%d: aec_create() for adaptation retiming test", sr, fft);
         CHECK(rc == 0, what);
@@ -997,7 +999,7 @@ static void test_adaptation_constant_retiming(void) {
                         aec->main_filter.alpha_r, 0.95);
         }
 
-        aec_destroy(aec);
+        test_aec_free(aec);
     }
 }
 
@@ -1071,7 +1073,7 @@ static void test_retimed_constants_reach_the_audio_path(void) {
         cfg.t.enable_highpass = 0;    /* a DC near level must survive to near_hop */
         cfg.t.enable_saturation = 0;
         cfg.c.enable_cng = 0;
-        int rc = ((aec = aec_tcfg_create(&cfg)) ? 0 : -1);
+        int rc = ((aec = aec_tcfg_new(&cfg)) ? 0 : -1);
         snprintf(what, sizeof(what), "sr=%d fft=%d: aec_create() for audio-path test", sr, fft);
         CHECK(rc == 0, what);
         if (rc != 0) continue;
@@ -1083,7 +1085,7 @@ static void test_retimed_constants_reach_the_audio_path(void) {
         snprintf(what, sizeof(what), "sr=%d fft=%d: audio-path test allocations", sr, fft);
         CHECK(mic && far && out, what);
         if (!mic || !far || !out) {
-            free(mic); free(far); free(out); aec_destroy(aec); continue;
+            free(mic); free(far); free(out); test_aec_free(aec); continue;
         }
 
         for (int i = 0; i < hop; ++i) mic[i] = C_SETTLE;
@@ -1107,7 +1109,7 @@ static void test_retimed_constants_reach_the_audio_path(void) {
                  "(P_old=%.6g P_new=%.6g target=%.6g)", sr, fft, p_old, p_new, target);
         CHECK(den > 1e-3 && num > 0.0 && num < den, what);
         if (!(den > 1e-3 && num > 0.0 && num < den)) {
-            free(mic); free(far); free(out); aec_destroy(aec); continue;
+            free(mic); free(far); free(out); test_aec_free(aec); continue;
         }
 
         const double a_meas = pow(num / den, 1.0 / (double)hop);
@@ -1118,7 +1120,7 @@ static void test_retimed_constants_reach_the_audio_path(void) {
         CHECK(fabs(a_meas - a_field_d) <= TOL, what);
 
         free(mic); free(far); free(out);
-        aec_destroy(aec);
+        test_aec_free(aec);
     }
 }
 
@@ -1134,7 +1136,7 @@ static void test_mu_holdoff_rearm_guard(void) {
 
         aec_config_from_level(&cfg, AEC_LEVEL_BALANCED, sr);
         cfg.fft_size = fft;
-        int rc = ((aec = aec_create(&cfg)) ? 0 : -1);
+        int rc = ((aec = test_aec_new(&cfg)) ? 0 : -1);
         snprintf(what, sizeof(what), "sr=%d fft=%d: aec_create() for holdoff test", sr, fft);
         CHECK(rc == 0, what);
         if (rc != 0) continue;
@@ -1143,7 +1145,7 @@ static void test_mu_holdoff_rearm_guard(void) {
         float *mic = (float*)malloc((size_t)hop * sizeof(float));
         float *far = (float*)malloc((size_t)hop * sizeof(float));
         float *out = (float*)malloc((size_t)hop * sizeof(float));
-        if (!mic || !far || !out) { free(mic); free(far); free(out); aec_destroy(aec); continue; }
+        if (!mic || !far || !out) { free(mic); free(far); free(out); test_aec_free(aec); continue; }
 
         int prev = aec->simple_mu_holdoff;
         int illegal_rearm = 0, armed_hops = 0, saw_decrement = 0;
@@ -1182,7 +1184,7 @@ static void test_mu_holdoff_rearm_guard(void) {
         CHECK(saw_decrement, what);
 
         free(mic); free(far); free(out);
-        aec_destroy(aec);
+        test_aec_free(aec);
     }
 }
 
@@ -1239,13 +1241,13 @@ static DirectProbe pbfdkf_direct_probe(int fft, int hop, int sr, unsigned seed,
     int K = fft / 2 + 1;
     memset(&out, 0, sizeof(out));
 
-    FftHandle *shared_fft = fft_create(fft);
+    FftHandle *shared_fft = test_fft_new(fft);
     size_t pool_bytes = pbfdkf_get_mem_size(fft / 2, N_PART, hop);
     void *pool = aec_test_pool_alloc(pool_bytes);
     if (!shared_fft || !pool ||
         pbfdkf_init_static(&p, pool, pool_bytes, fft / 2, N_PART, 0.3f, 1e-6f,
                            hop, sr, shared_fft) != 0) {
-        if (shared_fft) fft_destroy(shared_fft);
+        if (shared_fft) test_fft_free(shared_fft);
         free(pool);
         return out;
     }
@@ -1254,8 +1256,8 @@ static DirectProbe pbfdkf_direct_probe(int fft, int hop, int sr, unsigned seed,
     float *far = (float*)malloc((size_t)hop * sizeof(float));
     float *res = (float*)malloc((size_t)hop * sizeof(float));
     if (!mic || !far || !res) {
-        free(mic); free(far); free(res); pbfdkf_free(&p);
-        fft_destroy(shared_fft); free(pool);
+        free(mic); free(far); free(res);
+        test_fft_free(shared_fft); free(pool);
         return out;
     }
     g_lcg_state = seed;
@@ -1302,8 +1304,7 @@ static DirectProbe pbfdkf_direct_probe(int fft, int hop, int sr, unsigned seed,
     out.div_frac = p.last_leakage_div_frac;
 
     free(mic); free(far); free(res);
-    pbfdkf_free(&p);
-    fft_destroy(shared_fft); free(pool);
+    test_fft_free(shared_fft); free(pool);
     return out;
 }
 
@@ -1446,7 +1447,7 @@ static void test_simple_mu_frozen_exception(void) {
 
         aec_config_from_level(&cfg, AEC_LEVEL_BALANCED, sr);
         cfg.fft_size = fft;
-        int rc = ((aec = aec_create(&cfg)) ? 0 : -1);
+        int rc = ((aec = test_aec_new(&cfg)) ? 0 : -1);
         snprintf(what, sizeof(what), "sr=%d fft=%d: aec_create() for simple-mu test",
                  sr, fft);
         CHECK(rc == 0, what);
@@ -1543,7 +1544,7 @@ static void test_simple_mu_frozen_exception(void) {
                  sr, fft, hit_attack, hit_hold, hit_release);
         CHECK(hit_attack && hit_hold && hit_release, what);
 
-        aec_destroy(aec);
+        test_aec_free(aec);
     }
 }
 
@@ -1558,7 +1559,7 @@ static void test_filter_restart_clears_derived_counters(void) {
 
         aec_config_from_level(&cfg, AEC_LEVEL_BALANCED, sr);
         cfg.fft_size = fft;
-        int rc = ((aec = aec_create(&cfg)) ? 0 : -1);
+        int rc = ((aec = test_aec_new(&cfg)) ? 0 : -1);
         snprintf(what, sizeof(what),
                  "sr=%d fft=%d: aec_create() for filter-latch reset", sr, fft);
         CHECK(rc == 0, what);
@@ -1576,7 +1577,7 @@ static void test_filter_restart_clears_derived_counters(void) {
               aec->coarse_reset_hangover == 0 &&
               aec->leakage_div_sustained_counter == 0, what);
 
-        aec_destroy(aec);
+        test_aec_free(aec);
     }
 }
 
@@ -1592,7 +1593,7 @@ static void test_td_constraint_strict_half_zero(void) {
         PBFDAF filter;
         char what[192];
         int ok = 1;
-        FftHandle *shared_fft = fft_create(fft);
+        FftHandle *shared_fft = test_fft_new(fft);
         size_t pool_bytes = pbfdaf_get_mem_size(fft, 2, hop, 1);
         void *pool = aec_test_pool_alloc(pool_bytes);
 
@@ -1602,7 +1603,7 @@ static void test_td_constraint_strict_half_zero(void) {
             snprintf(what, sizeof(what),
                      "sr=%d fft=%d: build filter for TD constraint", sr, fft);
             CHECK(0, what);
-            if (shared_fft) fft_destroy(shared_fft);
+            if (shared_fft) test_fft_free(shared_fft);
             free(pool);
             continue;
         }
@@ -1617,8 +1618,7 @@ static void test_td_constraint_strict_half_zero(void) {
                  "sr=%d fft=%d: TD constraint is [ones(hop), zeros(hop)]",
                  sr, fft);
         CHECK(ok, what);
-        pbfdaf_free(&filter);
-        fft_destroy(shared_fft);
+        test_fft_free(shared_fft);
         free(pool);
     }
 }

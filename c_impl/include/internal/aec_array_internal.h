@@ -29,7 +29,6 @@ int    aec_array_impl_config_ok(const AecResolved* resolved);
 size_t aec_array_impl_get_mem_size(const AecResolved* resolved);                    /* 0 on failure */
 int    aec_array_impl_get_mem_breakdown(const AecResolved* resolved, AecMemBreakdown* out);   /* AecStatus as aec_get_mem_breakdown */
 Aec*   aec_array_impl_init(void* mem, size_t mem_size, const AecResolved* resolved); /* Aec at mem[0]; NULL on failure */
-void   aec_array_impl_destroy(Aec* a);                                            /* a live array handle; clears a->ready, frees a heap block */
 void   aec_array_impl_reset(Aec* a);
 int    aec_array_impl_set_level(Aec* a, AecLevel level);
 
@@ -52,7 +51,6 @@ Aec*   aec_array_impl_linear_lane(Aec* a);                                     /
 #define aec_array_impl_get_mem_size(cfg)             ((size_t)0)
 #define aec_array_impl_get_mem_breakdown(cfg, out)   AEC_ERR_ARG
 #define aec_array_impl_init(mem, mem_size, cfg)      ((Aec*)NULL)
-#define aec_array_impl_destroy(a)                    ((void)0)
 #define aec_array_impl_reset(a)                      ((void)0)
 #define aec_array_impl_set_level(a, level)           (-1)
 #define aec_array_impl_process_linear(a, mics, ref)  AEC_ERR_MODE

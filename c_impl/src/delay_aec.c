@@ -1,4 +1,5 @@
 /* delay_aec.c -- see delay_aec.h. The delay chain runs in float32. */
+#define AUDIO_LIB_BUILD   /* library source: the caller-owned lifecycle is declared in either build */
 #include "delay_aec.h"
 #include "aec_scale.h"
 #include "utility/mem_align.h"

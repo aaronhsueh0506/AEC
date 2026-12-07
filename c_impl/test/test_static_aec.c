@@ -1,4 +1,5 @@
-/* test_static_aec.c -- verify aec_init() (static) produces byte-equal output to aec_create() (dynamic) on the same input.
+/* test_static_aec.c -- verify aec_init() in a caller pool (static) produces byte-equal output to an instance built with the
+ * build's lifecycle set (test_aec_new: its own block + aec_init by default, aec_create with HEAP_API=1) on the same input.
  *
  * Build (standalone, NE10 FFT backend (default); the FFT wrapper + fast_math live in the shared audiolib archive):
  *   make -C ../../audiolib/common BACKEND=ne10 lib
@@ -13,8 +14,10 @@
  * The optional 3rd argv selects the sample rate for building AecConfig (default 16000). The WAV files themselves must already
  * be at that rate (this test does not resample).
  */
+#define AUDIO_LIB_BUILD   /* test: both lifecycle sets are declared in a HEAP_API=1 build */
 #include "aec.h"
 #include "aec_pool_test_util.h"
+#include "aec_test_new.h"
 #include "wav_io.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -48,17 +51,17 @@ int main(int argc, char** argv) {
     AecConfig cfg;
     aec_config_from_level(&cfg, AEC_LEVEL_BALANCED, sr);
 
-    /* Dynamic path */
+    /* The build's lifecycle set */
     Aec *aec_dyn = NULL;
-    if ((aec_dyn = aec_create(&cfg)) == NULL) {
-        fprintf(stderr, "aec_create failed\n"); free(mic); free(ref); return 1;
+    if ((aec_dyn = test_aec_new(&cfg)) == NULL) {
+        fprintf(stderr, "test_aec_new failed\n"); free(mic); free(ref); return 1;
     }
     int hop = aec_hop_size(aec_dyn);
     int frames = n / hop;
     float* out_dyn = (float*)calloc((size_t)frames * hop, sizeof(float));
     for (int i = 0; i < frames; ++i)
         aec_process(aec_dyn, mic + i*hop, ref + i*hop, out_dyn + i*hop);
-    aec_destroy(aec_dyn);
+    test_aec_free(aec_dyn);
 
     /* Static path */
     size_t pool_sz = aec_get_mem_size(&cfg);
@@ -85,12 +88,11 @@ int main(int argc, char** argv) {
     else
         printf("FAIL: %d/%d samples differ\n", diffs, frames * hop);
 
-    /* The FFT handle and its twiddles live in the pool, so aec_destroy() frees
-     * nothing here; the caller frees the pool. */
-    aec_destroy(aec_st);
+    /* The FFT handle and its twiddles live in the pool: aec_uninit() zeroes it, the caller frees it. */
+    aec_uninit(aec_st);
     free(out_dyn); free(out_st); free(pool);
 
-    /* Leak-loop: repeat init -> process -> destroy so a leak checker
+    /* Leak-loop: repeat init -> process -> uninit so a leak checker
      * (`leaks --atExit -- ./bin/test_static_aec ...`) can see whether
      * anything grows with iteration count. A leak shows up here as
      * N-times-repeated allocations; a correct teardown stays flat. */
@@ -108,10 +110,10 @@ int main(int argc, char** argv) {
                 if (hop > (int)(sizeof(scratch_out) / sizeof(scratch_out[0]))) break;
                 aec_process(inst, mic + i*hop, ref + i*hop, scratch_out);
             }
-            aec_destroy(inst);
+            aec_uninit(inst);
             free(p);
         }
-        printf("Leak-loop: %d init->process->destroy cycles completed\n", kIters);
+        printf("Leak-loop: %d init->process->uninit cycles completed\n", kIters);
     }
 
     free(mic); free(ref);

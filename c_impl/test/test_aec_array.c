@@ -9,6 +9,7 @@
  *             test-side AecRes / helpers kept as an independent cross-check of the instance's own.
  *
  * Run from c_impl/:  make test-aec-array */
+#define AUDIO_LIB_BUILD   /* test: both lifecycle sets are declared in a HEAP_API=1 build */
 #include "aec.h"
 #include "aec_view_internal.h"
 #include "aec_internal.h"
@@ -33,6 +34,7 @@ static long g_checks = 0;
 
 /* ---- baseline ---------------------------------------------------------------------------------------------------------- */
 #include "baseline_stream.h"
+#include "aec_test_new.h"
 
 static void emit_line(const char* line) {
     baseline_line(line);
@@ -258,7 +260,7 @@ static int run_case(const ArrCase* c, int id, AecResidualMode residual) {
     }
     emit(cid, "END_matched", 0, (uint64_t)aec_array_matched_filter_count(a));
     emit(cid, "END_lanes", 0, (uint64_t)aec_array_linear_aec_count(a));
-    aec_destroy(a);
+    aec_uninit(a);
     (void)start_idx;
     free(W); free(rmem); free(mem);
     return 0;
@@ -407,8 +409,8 @@ static void test_status_and_sequence(void) {
         const float* w = NULL; int len = 0;
         CHECK(aec_synthesis_window(a, &w, &len) == 0 && w != NULL && len == 256, "synthesis window of an array");
     }
-    aec_destroy(a);
-    aec_destroy(a);                                  /* repeatable */
+    aec_uninit(a);
+    aec_uninit(a);                                  /* repeatable */
     free(W); free(mem);
 
     /* STATE and ESTIMATE arrays */
@@ -437,7 +439,7 @@ static void test_status_and_sequence(void) {
             CHECK(aec_apply_gain(a, NULL, spec) == AEC_ERR_MODE, "apply_gain below FULL (mode %d)", (int)modes[i]);
             CHECK(aec_apply_cng(a, NULL, spec) == AEC_ERR_MODE, "apply_cng below FULL (mode %d)", (int)modes[i]);
             CHECK(res_gain_of(a) == NULL, "gain below FULL");
-            aec_destroy(a);
+            aec_uninit(a);
             free(W); free(mem);
         }
     }
@@ -458,7 +460,7 @@ static void test_status_and_sequence(void) {
             CHECK(aec_array_linear_aec_count(s) == 1 && aec_testing_array_pending_delay_candidate(s) == -1 &&
                   aec_array_realign_warm_lane_count(s) == 0 && aec_array_realign_soft_lane_count(s) == 0,
                   "array diagnostics on a single-channel instance");
-            aec_destroy(s);
+            aec_uninit(s);
         }
         free(smem);
     }
@@ -478,7 +480,7 @@ static void test_nonfinite_input_leaves_state_untouched(void) {
     CHECK(same_stream(&clean, &dirty),
           "refused non-finite hops and refused weight sets (AEC_ERR_ARG) changed the stream: state was not untouched");
     CHECK(aec_post_reset_serial(a) == aec_post_reset_serial(b) && aec_post_reset_serial(a) == 0u, "no reset counted");
-    aec_destroy(a); aec_destroy(b); free(m1); free(m2);
+    aec_uninit(a); aec_uninit(b); free(m1); free(m2);
 }
 
 static void test_dsp_error_resets_the_instance(void) {
@@ -551,7 +553,7 @@ static void test_dsp_error_resets_the_instance(void) {
           CHECK(aec_process_residual(a, &good) == AEC_OK, "the open hop accepts a finite beamformed spectrum afterwards"); }
         free(E);
     }
-    aec_destroy(a); aec_destroy(fresh);
+    aec_uninit(a); aec_uninit(fresh);
     free(W); free(H); free(mem); free(mem2);
 }
 
@@ -562,48 +564,48 @@ static void check_destroyed_refuses(Aec* a, const char* what) {
     CHECK(res_gain_of(a) == NULL, "%s: residual gain", what);
     CHECK(aec_testing_array_pending_delay_candidate(a) == -1, "%s: pending delay candidate", what);
     CHECK(aec_hop_size(a) == 0, "%s: hop_size", what);
-    aec_destroy(a);                                 /* repeatable */
+    aec_uninit(a);                                 /* repeatable */
 }
 
 static void test_use_after_destroy_and_null(void) {
     AecConfig cfg;
     float mics[SPLIT_SIGNAL_MAX_HOP * ARR_CH], ref[SPLIT_SIGNAL_MAX_HOP];
     ArraySig sig;
-    /* heap array: aec_destroy frees the block (the pointer is dead afterwards), and a new aec_create builds a working instance */
+    /* an array built and ended with the build's lifecycle set; a new one then builds a working instance */
     array_cfg(&cfg, 16000, 256, ARR_MATCHED, AEC_RESIDUAL_FULL);
     {
         Aec *heap = NULL;
         const int hop = 128, n = 129;
         Complex W[ARR_CH * NB_MAX];
         AecBeam beam = { W, NULL };
-        CHECK((heap = aec_create(&cfg)) != NULL, "destroy: aec_create of an array");
+        CHECK((heap = test_aec_new(&cfg)) != NULL, "destroy: aec_create of an array");
         array_weights(ARR_W_EQUAL, n, W);
         array_sig_init(&sig, 16000, hop, 0);
         array_sig_next(&sig, mics, ref);
         CHECK(aec_process_linear(heap, mics, ref) == AEC_OK && aec_process_residual(heap, &beam) == AEC_OK, "destroy: one hop");
-        aec_destroy(heap);
-        CHECK((heap = aec_create(&cfg)) != NULL, "after a destroy, aec_create builds an instance again");
+        test_aec_free(heap);
+        CHECK((heap = test_aec_new(&cfg)) != NULL, "after a destroy, aec_create builds an instance again");
         array_sig_next(&sig, mics, ref);
         CHECK(aec_process_linear(heap, mics, ref) == AEC_OK, "re-created handle works");
-        aec_destroy(heap);
+        test_aec_free(heap);
     }
     /* static array: the pool outlives the destroy, and the handle stays refused */
     {
         void* mem = NULL;
         Aec* a = aec_test_new_aec(&cfg, &mem, 0xA5);
         CHECK(a != NULL, "destroy: static init");
-        if (a) { aec_destroy(a); check_destroyed_refuses(a, "destroyed static array"); }
+        if (a) { aec_uninit(a); check_destroyed_refuses(a, "destroyed static array"); }
         free(mem);
     }
     /* heap and static single-channel instances */
     {
         AecConfig sc; Aec* heap = NULL; void* mem = NULL; Aec* s;
         aec_config_from_level(&sc, AEC_LEVEL_BALANCED, 16000);
-        CHECK((heap = aec_create(&sc)) != NULL, "destroy: single-channel create");
-        aec_destroy(heap);
+        CHECK((heap = test_aec_new(&sc)) != NULL, "destroy: single-channel create");
+        test_aec_free(heap);
         s = aec_test_new_aec(&sc, &mem, 0xA5);
         CHECK(s != NULL, "destroy: single-channel static init");
-        if (s) { aec_destroy(s); check_destroyed_refuses(s, "destroyed static single-channel"); }
+        if (s) { aec_uninit(s); check_destroyed_refuses(s, "destroyed static single-channel"); }
         free(mem);
     }
     /* NULL handles */
@@ -616,7 +618,7 @@ static void test_use_after_destroy_and_null(void) {
         memset(&av, 0, sizeof av); av.struct_size = sizeof av;
         memset(&ds, 0x5A, sizeof ds);
         CHECK(aec_hop_size(NULL) == 0, "NULL: hop_size");
-        aec_reset(NULL); aec_destroy(NULL);
+        aec_reset(NULL); test_aec_free(NULL);
         CHECK(aec_process(NULL, mics, ref, mics) == AEC_ERR_ARG && aec_process_linear(NULL, mics, ref) == AEC_ERR_ARG &&
               aec_process_residual(NULL, &beam) == AEC_ERR_ARG, "NULL: process calls");
         CHECK(aec_get_residual_full(NULL, &rv) == AEC_ERR_ARG && aec_get_linear_full(NULL, &lv) == AEC_ERR_ARG &&
@@ -689,7 +691,7 @@ static void test_apply_gain_in_place(void) {
         in_place_hops++;
     }
     CHECK(in_place_hops > 150, "in-place: enough hops without a guard (%d)", in_place_hops);
-    aec_destroy(a);
+    aec_uninit(a);
     free(W); free(E); free(want); free(extra); free(mem);
 }
 
@@ -714,7 +716,7 @@ static void test_descriptor(void) {
         { void* roomy = aec_test_pool_alloc_fill((size_t)req.bytes + 4096, 0x5A);
           Aec* r = aec_init(roomy, (size_t)req.bytes + 4096, &cfg);
           CHECK(r != NULL, "a pool larger than aec_get_mem_size() is accepted (%s)", which ? "array" : "single");
-          aec_destroy(r);
+          aec_uninit(r);
           free(roomy); }
         bad = req; bad.descriptor_version += 1;
         CHECK(aec_init_ex(mem, (size_t)req.bytes, &cfg, &bad) == NULL, "stale descriptor_version");
@@ -763,7 +765,7 @@ static void test_static_vs_heap_and_poison(void) {
         void* mem = NULL;
         Aec* a = aec_test_new_aec(&cfg, &mem, 0x00);
         CHECK(a != NULL, "poison: init 0x00");
-        if (a) { short_stream(a, 16000, 256, 90, -1, -1, &ref_hash); aec_destroy(a); }
+        if (a) { short_stream(a, 16000, 256, 90, -1, -1, &ref_hash); aec_uninit(a); }
         free(mem);
     }
     static const int fills[3] = { 0xA5, 0xFF, 0x3C };
@@ -774,21 +776,21 @@ static void test_static_vs_heap_and_poison(void) {
         if (!a) continue;
         short_stream(a, 16000, 256, 90, -1, -1, &h);
         CHECK(same_stream(&ref_hash, &h), "the stream depends on the pool contents at init (fill 0x%02X)", fills[i]);
-        aec_destroy(a);
+        aec_uninit(a);
         free(mem);
     }
     /* heap path (aec_create) */
     {
         Aec *heap = NULL;
-        CHECK((heap = aec_create(&cfg)) != NULL, "aec_create of an array");
+        CHECK((heap = test_aec_new(&cfg)) != NULL, "aec_create of an array");
         short_stream(heap, 16000, 256, 90, -1, -1, &h);
         CHECK(same_stream(&ref_hash, &h), "heap construction differs from caller-pool construction");
-        aec_destroy(heap);
+        test_aec_free(heap);
     }
     {
         Aec *heap = NULL; AecConfig bad = cfg; bad.residual = AEC_RESIDUAL_OFF;
-        CHECK((heap = aec_create(&bad)) == NULL, "aec_create refuses an invalid array config");
-        CHECK((heap = aec_create(NULL)) == NULL, "aec_create NULL config");
+        CHECK((heap = test_aec_new(&bad)) == NULL, "aec_create refuses an invalid array config");
+        CHECK((heap = test_aec_new(NULL)) == NULL, "aec_create NULL config");
     }
     /* misaligned pool offset: the pool at several 16-byte multiples gives the same stream */
     for (int off = 16; off <= 48; off += 16) {
@@ -799,7 +801,7 @@ static void test_static_vs_heap_and_poison(void) {
         if (!a) { free(raw); continue; }
         short_stream(a, 16000, 256, 90, -1, -1, &h);
         CHECK(same_stream(&ref_hash, &h), "the stream depends on the pool placement (+%d)", off);
-        aec_destroy(a);
+        aec_uninit(a);
         free(raw);
     }
 }
@@ -822,7 +824,7 @@ static void test_reset_equals_fresh(void) {
             short_stream(b, grids[g][0], grids[g][1], 70, -1, -1, &fresh);
             CHECK(same_stream(&first, &fresh), "reset: the first run differs from a fresh instance");
             CHECK(same_stream(&again, &fresh), "reset: %d/%d mode %d: a reset instance differs from a fresh one", grids[g][0], grids[g][1], mode);
-            aec_destroy(a); aec_destroy(b); free(m1); free(m2);
+            aec_uninit(a); aec_uninit(b); free(m1); free(m2);
         }
     }
 }
@@ -856,7 +858,7 @@ static void test_cng_reseeds_on_serial_change(void) {
         CHECK(aec_apply_cng(a, NULL, s2) == AEC_OK, "cng apply");
         CHECK(split_hash_complex(s1, n) == split_hash_complex(s2, n), "cng: hop %d differs from the generator reseeded on the serial change", h);
     }
-    aec_destroy(a);
+    aec_uninit(a);
     free(W); free(mem);
 }
 
@@ -903,7 +905,7 @@ static void test_set_level(void) {
         const float* g = aec_res_process(res, &in);
         CHECK(g && split_hash_f32(g, n) == split_hash_f32(rv.res_gain, n), "level: hop %d gain differs from a standalone AecRes at the same level", h);
     }
-    aec_destroy(a);
+    aec_uninit(a);
     free(W); free(mem); free(rmem);
     /* ESTIMATE / STATE arrays accept the call (no gain stage to move) */
     {
@@ -913,7 +915,7 @@ static void test_set_level(void) {
         CHECK(b && aec_set_level(b, AEC_LEVEL_AGGRESSIVE) == 0 && aec_set_level(b, (AecLevel)9) == -1,
               "set_level on an ESTIMATE array");
         CHECK(b && b->cfg.level == AEC_LEVEL_AGGRESSIVE, "an ESTIMATE array stores the level too");
-        if (b) aec_destroy(b);
+        if (b) aec_uninit(b);
         free(m2);
     }
 }

@@ -17,9 +17,11 @@
  *
  * Seven reads, five windows, no window empty: the contract AecStageTiming's doc comment states.
  */
+#define AUDIO_LIB_BUILD   /* test: both lifecycle sets are declared in a HEAP_API=1 build */
 #include "aec.h"
 #include <stdio.h>
 #include <stdlib.h>
+#include "aec_test_new.h"
 
 static int fails = 0;
 
@@ -40,7 +42,7 @@ int main(void) {
     int hop;
 
     aec_config_from_level(&cfg, AEC_LEVEL_BALANCED, 16000);
-    a = aec_create(&cfg);
+    a = test_aec_new(&cfg);
     if (!a) { printf("FAIL: aec_create\n"); return 2; }
 
     hop = aec_hop_size(a);
@@ -62,7 +64,7 @@ int main(void) {
     expect("res_us stamps",      t.res_us,      1);
 
     free(mic); free(far); free(out);
-    aec_destroy(a);
+    test_aec_free(a);
 
     printf(fails ? "profile_stamp_topology: %d FAILED\n" : "profile_stamp_topology: all pass\n", fails);
     return fails != 0;

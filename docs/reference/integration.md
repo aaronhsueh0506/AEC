@@ -34,7 +34,10 @@
 AecConfig cfg;
 aec_config_from_level(&cfg, AEC_LEVEL_BALANCED, 16000);
 cfg.residual = AEC_RESIDUAL_FULL;   /* 後級算出 r2 / 舒適噪音 / G_res，但由呼叫端套用 */
-Aec *aec = aec_create(&cfg);
+size_t bytes = aec_get_mem_size(&cfg);
+void *pool = NULL;
+posix_memalign(&pool, 16, bytes);   /* 記憶池由呼叫端配置，16-byte 對齊（見 §4） */
+Aec *aec = aec_init(pool, bytes, &cfg);
 
 while (app_read_hop(mic, ref, hop)) {
     aec_process_linear(aec, mic, ref);
@@ -46,6 +49,8 @@ while (app_read_hop(mic, ref, hop)) {
     aec_get_residual(aec, &rv);
     /* 在這裡讀 lin／rv，必須在下一次處理呼叫之前 */
 }
+aec_uninit(aec);
+free(pool);
 ```
 
 舊旗標組合到新模式的對照（計算與位元結果不變）在 [`sdk_migration_output_guard.md`](../sdk_migration_output_guard.md) §3。
@@ -88,7 +93,7 @@ while (app_read_hop(mic, ref, hop)) {
 多個實例每個 hop 都看到**完全相同**的參考訊號時，可讓其中一個算 FFT、其餘共用：
 
 ```c
-Aec *lane[4];                                    /* 各自 aec_create(&cfg)（單聲道、同一組態）得到的指標 */
+Aec *lane[4];                                    /* 各自 aec_init(pool, bytes, &cfg)（單聲道、同一組態）得到的指標 */
 const float *mic[4];                             /* 每條 lane 本 hop 的麥克風 */
 int n_lanes = 4;
 aec_process_linear(lane[0], mic[0], ref);        /* lane 0 自己算 */
@@ -198,7 +203,7 @@ engagement（`duty_hops_run / duty_hops_total`）。
 - 只在 `delay_mode == AEC_DELAY_MATCHED` 時累積（`has_delay == 1` 才會進入
   計數的程式路徑）；`FIXED`／`EXTERNAL_ALIGNED` 從未建過 matched filter，
   兩個計數器永遠是 0——不是「估計器跑了但沒省到」，而是根本沒有機制可省。
-- 累積範圍是「自 `aec_create`／`aec_init` 或最近一次 `aec_reset()` 以來」，
+- 累積範圍是「自 `aec_init` 或最近一次 `aec_reset()` 以來」，
   與 `AecDebugStatus` 其餘欄位的累積規則一致；`aec_reset()` 會把兩個計數器
   歸零，因為跨越 reset 的比值會把兩段不同的 duty 狀態混在一起，沒有意義。
   在計數的 call site（消耗 `run_filter` 的那一行）遞增，與實際執行的機制一致。
@@ -322,7 +327,7 @@ mic, ref (hop 個 float)
 
 ### 8.8 麥克風陣列實例（`n_mics = 4`）
 
-`AecConfig.n_mics = AEC_ARRAY_MICS`（4）時，一次 `aec_init()`／`aec_create()` 建出整條四麥克風的線性流程：
+`AecConfig.n_mics = AEC_ARRAY_MICS`（4）時，一次 `aec_init()` 建出整條四麥克風的線性流程（`aec_uninit()` 一次結束它們）：
 四條 lane（每條是一個 `EXTERNAL_ALIGNED` 的單聲道 `Aec`）、**一個**共用的 delay 估計器與**一份**共用的對齊後 far，
 以及融合緩衝，全部在同一塊呼叫端記憶池。Beamformer（SRP-PHAT、BF、VAD 等）**不在函式庫內**：呼叫端在 lane 與融合之間
 自己算權重，再交給 `aec_process_residual()`；合成（反轉換與 overlap-add）同樣留在函式庫外。
@@ -361,7 +366,7 @@ Aec *aec = aec_init_ex(pool, (size_t)req.bytes, &cfg, &req);
 if (!aec) { /* 記憶池太小／未對齊，或描述子與目前建置不符 */ }
 ```
 
-`aec_init(pool, bytes, &cfg)` 與 `aec_init_ex(..., NULL)` 相同，只是不檢查描述子。`aec_create()` 也接受 `n_mics = 4`（heap，一次 16-byte 對齊的配置，回傳實例指標）。
+`aec_init(pool, bytes, &cfg)` 與 `aec_init_ex(..., NULL)` 相同，只是不檢查描述子。`HEAP_API=1` 的建置只宣告 `aec_create()`／`aec_destroy()`，`aec_create()` 同樣接受 `n_mics = 4`（一次 16-byte 對齊的配置，回傳實例指標）。
 描述子不可存檔或自行拼湊，每次建置重新查。
 
 **每個 hop 的呼叫序列**：

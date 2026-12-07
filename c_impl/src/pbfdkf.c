@@ -1,5 +1,6 @@
 /* pbfdkf.c -- see pbfdkf.h. PBFDAF base (NLMS) plus PBFDKF (per-bin H_error gain). Float32
  * arithmetic; H_error, error_psd and R are derived from FFT outputs. */
+#define AUDIO_LIB_BUILD   /* library source: the caller-owned lifecycle is declared in either build */
 #include "pbfdkf.h"
 #include "aec_scale.h"
 #include "utility/simd_aec.h"
@@ -272,13 +273,6 @@ int pbfdaf_init_static_follower_borrowed(PBFDAF* p, void* mem, size_t mem_size,
     if (!far_owner || !scratch) return -1;
     return pbfdaf_init_impl(p, mem, mem_size, block_size, n_partitions, mu, delta, hop_size,
                             1, sample_rate, shared_fft, far_owner, scratch);
-}
-
-void pbfdaf_free(PBFDAF* p) {
-    if (!p) return;
-    /* Nothing is owned here; the shared FFT handle is destroyed once by its creator, so only drop
-     * the reference. */
-    p->fft = NULL;
 }
 
 void pbfdaf_reset_taps(PBFDAF* p) {
@@ -638,10 +632,6 @@ int pbfdkf_init_static_borrowed(PBFDKF* p, void* mem, size_t mem_size,
     if (!scratch) return -1;
     return pbfdkf_init_impl(p, mem, mem_size, block_size, n_partitions, mu, delta, hop_size,
                             sample_rate, shared_fft, scratch);
-}
-
-void pbfdkf_free(PBFDKF* p) {
-    if (p) pbfdaf_free(&p->base);
 }
 
 /* Kalman-side re-arm shared by pbfdkf_reset and pbfdkf_reset_taps. */

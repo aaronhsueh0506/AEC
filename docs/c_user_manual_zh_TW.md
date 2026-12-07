@@ -35,8 +35,8 @@
 
 ### 支援的取樣率與訊號格點
 
-`sample_rate` 與 `fft_size` 是**成對**檢查的，下表以外的組合一律被 `aec_create()` /
-`aec_init()` / `aec_get_mem_size()` 拒絕：
+`sample_rate` 與 `fft_size` 是**成對**檢查的，下表以外的組合一律被 `aec_init()` /
+`aec_get_mem_size()` 拒絕：
 
 | sample_rate | fft_size | hop（每次呼叫的 sample 數） | hop 時間 | n_partitions（預設 filter 長度下） | 狀態 |
 |---:|---:|---:|---:|---:|---|
@@ -47,13 +47,13 @@
 
 **核心不接受 `fft_size = 0`（「自動」）——格點必須是明確值。** 16 kHz 有
 兩個合法格點，函式庫不會替你猜是哪一個；`fft_size = 0` 會被
-`aec_create()` / `aec_init()` / `aec_get_mem_size()` 拒絕（和任何不成對的
+`aec_init()` / `aec_get_mem_size()` 拒絕（和任何不成對的
 組合一樣）。
 
 填值的正確做法只有一條鏈：`aec_config_from_level()`
 是**唯一**會替你填預設格點的地方（8k→256、16k→256、48k→1024，同
 `aec_default_fft_size()`），填完之後核心不再猜第二次。要用 16 kHz 的 512
-格點，就在 `aec_create()` 前自行覆寫 `cfg.fft_size = 512`。CLI／上層應用
+格點，就在 `aec_get_mem_size()` 前自行覆寫 `cfg.fft_size = 512`。CLI／上層應用
 可以替沒指定的使用者選產品預設，但**呼叫函式庫前必須先 resolve 成非零
 `fft_size`**（`example/aec_wav.c` 就是這樣做的）。
 
@@ -62,7 +62,7 @@
 - `aec_resolve_signal_grid(sample_rate, fft_size, &grid)` —— 全函式庫唯一
   的格點解析器。成功回傳 `AEC_OK`（0）並填入 `AecSignalGrid{sample_rate, fft_size,
   frame_size, hop_size, n_freqs, is_legacy}`；失敗回傳 `AEC_ERR_ARG` 且**不動** `*out`。
-  驗證、`aec_get_mem_size()`、`aec_create()`、`aec_init()` 全部走這一支，
+  驗證、`aec_get_mem_size()`、`aec_init()` 全部走這一支，
   所以「配記憶體時看到的格點」＝「init 看到的」＝「`aec_process()` 實際
   消耗的 hop」。`out` 可傳 NULL 當純檢查用。
 - `aec_is_valid_sample_rate(sample_rate)` —— 「這個取樣率至少有一個合法
@@ -88,7 +88,7 @@
 | **沒有非線性回音模型** | 只有線性 filter + 殘留回音抑制。喇叭嚴重失真、破音造成的非線性回音無法建模。 |
 | **取樣率限 8/16/48 kHz** | 其他取樣率請在外部先重新取樣。 |
 | **mic/ref 必須同一時鐘** | 兩路取樣率要相同且同步。長時間的 clock drift 會讓延遲估計與 filter 收斂失效，函式庫不負責補償。 |
-| **不是 thread-safe** | 單一實例不可被多執行緒同時呼叫；處理進入點之間、`aec_reset()` 與 `aec_destroy()` 都要由呼叫端序列化。 |
+| **不是 thread-safe** | 單一實例不可被多執行緒同時呼叫；處理進入點之間、`aec_reset()` 與 `aec_uninit()` 都要由呼叫端序列化。 |
 
 ---
 
@@ -105,6 +105,8 @@ make -C c_impl          lib     # 本函式庫 libaec.a
 
 > FFT 後端只有 NE10（ARM NEON）。`BACKEND` 預設且唯一合法值是 `ne10`，指定其他值
 > 兩個 repo 的 Makefile 都會直接報錯；`SIMD=0` 則是同一後端改走 NE10 的純量 C kernel。
+> `make HEAP_API=1`（預設 0）只建函式庫，其標頭改宣告 `aec_create()`／`aec_destroy()`，不含 `aec_get_mem_size()`／`aec_init()`／`aec_uninit()`；
+> 預設建置沒有 create／destroy，兩組不可混用。以下範例用預設那一組。
 
 產出路徑會依編譯參數雜湊命名，用各自的查詢目標取得，不要自己拼路徑：
 
@@ -141,12 +143,16 @@ int run_aec(int sample_rate)
 {
     AecConfig cfg;
     Aec      *aec;
+    void     *pool = NULL;
     float    *mic, *ref, *out;
+    size_t    pool_bytes;
     int       hop;
 
     aec_config_from_level(&cfg, AEC_LEVEL_BALANCED, sample_rate);
-    aec = aec_create(&cfg);                          /* NULL = 設定無效或記憶體不足 */
-    if (!aec) return -1;
+    pool_bytes = aec_get_mem_size(&cfg);             /* 0 = 設定無效 */
+    if (pool_bytes == 0 || posix_memalign(&pool, 16, pool_bytes) != 0) return -1;
+    aec = aec_init(pool, pool_bytes, &cfg);          /* NULL = 設定無效、未 16-byte 對齊或記憶池太小 */
+    if (!aec) { free(pool); return -1; }
 
     hop = aec_hop_size(aec);                         /* 每次剛好餵這麼多 sample */
     mic = (float *)malloc((size_t)hop * sizeof *mic);
@@ -161,14 +167,15 @@ int run_aec(int sample_rate)
     }
 
     free(mic); free(ref); free(out);
-    aec_destroy(aec);                                /* heap 實例必須剛好呼叫一次，之後指標失效，不可再 free */
+    aec_uninit(aec);                                 /* 清零 init 用過的位元組；NULL 安全，重複呼叫無作用 */
+    free(pool);                                      /* 記憶池由呼叫端釋放或重用 */
     return (mic && ref && out) ? 0 : -1;
 }
 ```
 
 ### 四麥克風陣列實例
 
-`cfg.n_mics = AEC_ARRAY_MICS`（4）時，一次 `aec_init()`／`aec_create()` 建出整條四麥克風線性流程（四條 lane、共用的 delay 估計器與對齊後 far、融合緩衝，同一塊記憶池）。
+`cfg.n_mics = AEC_ARRAY_MICS`（4）時，一次 `aec_init()` 建出整條四麥克風線性流程（四條 lane、共用的 delay 估計器與對齊後 far、融合緩衝，同一塊記憶池；一次 `aec_uninit()` 連同這些一起收尾）。
 Beamformer 與合成**不在函式庫內**，由呼叫端提供。建立與記憶池描述子用 `aec_get_mem_requirements()` + `aec_init_ex()`；每個 hop：
 
 1. `aec_process_linear(a, mics, ref)`：`mics` 是交錯的 `float[hop][4]`，`ref` 是 `float[hop]`；
@@ -220,7 +227,7 @@ instance 存活期間不可變）** 決定。這是唯一的真實來源：
 | `AEC_DELAY_FIXED` | `fixed_delay_samples` ≥ 0 | **不建 estimator**；配置一條剛好夠用的參考環形緩衝（`fixed_delay_samples + hop_size`）套用固定延遲 | 硬體路徑固定、bring-up 已量測出系統延遲 |
 | `AEC_DELAY_EXTERNAL_ALIGNED` | 無 | **不建 estimator、不建環形緩衝**；呼叫端保證傳進來的 `ref` 已對齊 | HAL 已對齊，或離線且檔案已精準對齊 |
 
-非法組合一律**拒絕**（`aec_create` / `aec_init` 失敗、`aec_get_mem_size`
+非法組合一律**拒絕**（`aec_init` 失敗、`aec_get_mem_size`
 回 0），不會被靜默忽略或修正：`MATCHED` / `EXTERNAL_ALIGNED` 帶
 `fixed_delay_samples ≥ 0`、`FIXED` 沒帶 `fixed_delay_samples`、
 非 `MATCHED` 卻改了 `delay_num_filters`、以及任何模式下的

@@ -119,7 +119,9 @@ int    aec_testing_tuning_valid(const struct AecTuning* tun, const AecConfig* cf
 size_t aec_testing_get_mem_size(const AecConfig* cfg, const struct AecTuning* tun);
 int    aec_testing_get_mem_requirements(const AecConfig* cfg, const struct AecTuning* tun, AecMemReq* out);
 Aec*   aec_testing_init(void* mem, size_t mem_size, const AecConfig* cfg, const struct AecTuning* tun);
+#ifdef AUDIO_HEAP_API
 Aec*   aec_testing_create(const AecConfig* cfg, const struct AecTuning* tun);
+#endif
 
 #ifdef __cplusplus
 }

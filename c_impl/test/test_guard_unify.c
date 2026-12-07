@@ -52,6 +52,7 @@
  *   unreadable clip, a coverage shortfall or a missing revert is a failure.
  *   GUARD_UNIFY_ALL=<cases.tsv> additionally runs every case of such a list (stem, bucket, mic, ref, sr columns) at the
  *   grid given by GUARD_UNIFY_ALL_FFT; there a missing wav is a failure. */
+#define AUDIO_LIB_BUILD   /* test: both lifecycle sets are declared in a HEAP_API=1 build */
 #include "aec.h"
 #include "aec_white_box.h"
 #include "aec_test_tuning.h"
@@ -67,6 +68,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include "aec_test_new.h"
 
 static int g_fail = 0;
 static int g_pass = 0;
@@ -341,7 +343,7 @@ static void run_stream(const Stream* s, Stats* st) {
     for (role = 0; role < NROLE; ++role) {
         AecTestCfg c;
         make_cfg(&c, s, role);
-        A[role] = aec_tcfg_create(&c);
+        A[role] = aec_tcfg_new(&c);
         if (!A[role]) { CHECK(0, "%s: create role %d", s->name, role); return; }
     }
     CHECK(aec_hop_size(A[0]) == hop, "%s: hop size", s->name);
@@ -570,7 +572,7 @@ static void run_stream(const Stream* s, Stats* st) {
     }
     app_free(&app_k); app_free(&app_n); app_free(&app_x);
     free(probe_mem);
-    for (role = 0; role < NROLE; ++role) aec_destroy(A[role]);
+    for (role = 0; role < NROLE; ++role) test_aec_free(A[role]);
     free(oF); free(oK); free(oN); free(oP); free(oX); free(prev_formed); free(pass1);
 }
 
@@ -981,7 +983,7 @@ static void test_guard_threshold_fixture(int sr, int fft) {
     aec_config_from_level(&cfg, AEC_LEVEL_BALANCED, sr);
     cfg.fft_size = fft;
     cfg.residual = AEC_RESIDUAL_FULL;
-    if ((a = aec_create(&cfg)) == NULL) { CHECK(0, "fixture: create"); return; }
+    if ((a = test_aec_new(&cfg)) == NULL) { CHECK(0, "fixture: create"); return; }
     nb = a->n_freqs;
     for (mode = 0; mode < 4; ++mode) {          /* 0 normal, 1 usable, 2 flag off, 3 energies swapped (E one ulp below) */
         for (c = 0; c < 3; ++c) {
@@ -1015,7 +1017,7 @@ static void test_guard_threshold_fixture(int sr, int fft) {
         }
     }
     a->post.cfg.output_capture_when_linear_unusable = 1;
-    aec_destroy(a);
+    test_aec_free(a);
 }
 
 /* Reduction-order fixtures. The decision is specified on the float32 pairwise reduction (numpy's pairwise sum: n <= 8
@@ -1063,7 +1065,7 @@ static void test_guard_reduction_order(int sr, int fft) {
     aec_config_from_level(&cfg, AEC_LEVEL_BALANCED, sr);
     cfg.fft_size = fft;
     cfg.residual = AEC_RESIDUAL_FULL;
-    if ((a = aec_create(&cfg)) == NULL) { CHECK(0, "reduction fixture: create"); return; }
+    if ((a = test_aec_new(&cfg)) == NULL) { CHECK(0, "reduction fixture: create"); return; }
     nb = a->n_freqs;
     e = (float*)malloc((size_t)nb * sizeof(float)); y = (float*)malloc((size_t)nb * sizeof(float));
     e2 = (float*)malloc((size_t)nb * sizeof(float)); y2 = (float*)malloc((size_t)nb * sizeof(float));
@@ -1107,7 +1109,7 @@ static void test_guard_reduction_order(int sr, int fft) {
     CHECK(bad == 0, "reduction fixture %d/%d: guard decision differs from the float32 pairwise reduction on %d of %d trials",
           sr / 1000, fft, bad, kept[0] + kept[1]);
     free(e); free(y); free(e2); free(y2);
-    aec_destroy(a);
+    test_aec_free(a);
 }
 
 /* ------------------------------------------------------------------------------------------------------------------ */
@@ -1122,7 +1124,7 @@ static void test_getter_contract(void) {
     int i, h;
     aec_config_from_level(&cfg, AEC_LEVEL_BALANCED, 16000);
     cfg.residual = AEC_RESIDUAL_FULL;
-    if ((a = aec_create(&cfg)) == NULL) { CHECK(0, "getter: create"); return; }
+    if ((a = test_aec_new(&cfg)) == NULL) { CHECK(0, "getter: create"); return; }
     {   /* a caller struct declared smaller than AecResidualView (an older two-size_t layout, 16 bytes on LP64 and 8 on
          * 32-bit targets, and one byte short) sits in a canary-filled buffer: refused, and not one byte written, the
          * declared struct included */
@@ -1178,16 +1180,16 @@ static void test_getter_contract(void) {
         CHECK(s2 == s0 + 1u, "serial: aec_reset advances it by one");
         CHECK(aec_post_reset_serial(a) == s2, "serial: repeatable read after a reset");
     }
-    aec_destroy(a);
+    test_aec_free(a);
     /* no residual stage: no base */
     aec_config_from_level(&cfg, AEC_LEVEL_BALANCED, 16000);
     cfg.residual = AEC_RESIDUAL_OFF;
-    if ((b = aec_create(&cfg)) != NULL) {
+    if ((b = test_aec_new(&cfg)) != NULL) {
         memset(&ob, 0xAB, sizeof ob);
         ob.struct_size = sizeof ob;
         CHECK(aec_get_residual(b, &ob) == AEC_ERR_MODE && ob.base_spec == NULL && ob.struct_size == sizeof ob,
               "getter: refused (AEC_ERR_MODE, view zeroed) when AecConfig.residual is OFF");
-        aec_destroy(b);
+        test_aec_free(b);
     }
 }
 

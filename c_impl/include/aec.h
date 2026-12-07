@@ -18,7 +18,9 @@ extern "C" {
 
 #include "fft_wrapper.h"
 
-/* The instance is opaque: create it with aec_create() or place it in a caller pool with aec_init(). */
+/* The instance is opaque: place it in a caller pool with aec_init() (ended by aec_uninit()), or in a -DAUDIO_HEAP_API
+ * build create it on the heap with aec_create() (ended by aec_destroy()); a build declares one of the two sets
+ * (fft_wrapper.h). */
 typedef struct Aec Aec;
 
 /* Residual-echo strength level, ordered 0..3 (default BALANCED = 1): the far-active minimum-gain floor is -20 / -28 / -38 dB
@@ -186,11 +188,15 @@ typedef struct AecStageTiming {
  * out must not be NULL. */
 void aec_get_last_timing(const Aec* a, AecStageTiming* out);
 
-/* Heap construction: one aligned allocation of aec_get_mem_size(cfg) bytes; NULL for a NULL or invalid cfg or a failed
- * allocation. aec_destroy() frees it (NULL-safe); aec_reset() restores the initial state. A handle that is not ready (NULL,
- * zero-filled, never built or destroyed) is refused by every entry point; a freed handle or its views must not be used. */
+#ifdef AUDIO_HEAP_API
+/* One aligned heap allocation holding an aec_init() instance; NULL for a NULL or invalid cfg or a failed allocation.
+ * aec_destroy() frees it (NULL-safe). */
 Aec* aec_create(const AecConfig* cfg);
 void aec_destroy(Aec* a);
+#endif
+
+/* Restores the initial state. A handle that is not ready (NULL, zero-filled, never built, ended) is refused by every entry
+ * point; the views of an ended instance must not be used. */
 void aec_reset(Aec* a);
 
 /* Realigns an AEC_DELAY_EXTERNAL_ALIGNED instance after a caller-side far alignment change (delta_samples = new - old): a
@@ -207,12 +213,14 @@ int aec_apply_external_realign(Aec* a, int delta_samples);
  * NULL or an out-of-enum level. */
 int aec_set_level(Aec* a, AecLevel level);
 
-/* Static-memory construction: aec_get_mem_size() returns the pool bytes (0 if
- * cfg is invalid). aec_init() places the Aec at mem[0] without malloc and
- * returns it, or NULL for a NULL argument, invalid cfg, a pool not 16-byte
- * aligned or smaller than aec_get_mem_size(). */
+#if !defined(AUDIO_HEAP_API) || defined(AUDIO_LIB_BUILD)
+/* aec_get_mem_size(): the pool bytes (0 for an invalid cfg). aec_init(): the Aec at mem[0], no malloc; NULL for a NULL argument, an
+ * invalid cfg, or a pool not 16-byte aligned or below aec_get_mem_size(). aec_uninit(): zeroes those bytes (NULL-safe; nothing for
+ * an ended instance), then the caller frees or reuses the pool. */
 size_t aec_get_mem_size(const AecConfig* cfg);
 Aec*   aec_init(void* mem, size_t mem_size, const AecConfig* cfg);
+void   aec_uninit(Aec* a);
+#endif
 
 /* The caller's beamformer output for an array instance (see "Array instance"). */
 typedef struct AecBeam {
@@ -323,7 +331,7 @@ void aec_apply_cng_spec(uint32_t* rng, Complex* spec, const float* cn, const flo
 uint32_t aec_post_reset_serial(const Aec* a);
 
 /* The synthesis window aec_process() applies before overlap-add (fft_size floats in the instance's pool, valid until
- * aec_destroy()). An external synthesizer that must match aec_process() bit for bit borrows it instead of audiolib's sqrt-Hann.
+ * the instance ends). An external synthesizer that must match aec_process() bit for bit borrows it instead of audiolib's sqrt-Hann.
  * Returns 0, or -1 for a NULL instance, window or length (outputs untouched); setup: docs/sdk_migration_output_guard.md. */
 int aec_synthesis_window(const Aec* a, const float** window, int* length);
 
@@ -411,8 +419,10 @@ typedef struct AecMemReq {
 
 /* Return 0 and fill *out for a valid cfg (single-channel or array); -1 (out zeroed) for a NULL argument or an invalid cfg.
  * out->bytes == aec_get_mem_size(cfg). */
+#if !defined(AUDIO_HEAP_API) || defined(AUDIO_LIB_BUILD)
 int  aec_get_mem_requirements(const AecConfig* cfg, AecMemReq* out);
 Aec* aec_init_ex(void* mem, size_t mem_size, const AecConfig* cfg, const AecMemReq* expected);
+#endif
 
 /* Read-only status snapshot for polling (e.g. once per second); fills a
  * struct from fields the engine already maintains, with no hot-path cost. A handle that is not ready zeroes *out. */

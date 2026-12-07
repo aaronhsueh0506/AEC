@@ -18,6 +18,7 @@
  * and exits 0. On a rejected config, prints nothing to stdout and exits 1; the shell test's fail-fast checks look at that exit
  * code, not at stdout, mirroring aec_wav's own contract for an illegal combination.
  */
+#define AUDIO_LIB_BUILD   /* test: both lifecycle sets are declared in a HEAP_API=1 build */
 #include "aec.h"
 #include <stdio.h>
 #include <stdlib.h>

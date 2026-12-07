@@ -29,7 +29,7 @@ pre code{background:none;padding:0}
 
 <h2>概要</h2>
 <p class="small">本頁描述單聲道實例(<code>AecConfig.n_mics = 1</code>)的處理鏈與 state;四麥克風陣列實例(<code>n_mics = 4</code>,四條各自走這條線性鏈的 lane、共用 delay 估計器、融合與一次 <code>G_res</code>)見 <a href="aec_c_api.html#array">AEC API §5a</a> 與 <a href="aec_sequence.html">aec_sequence</a> §6a。</p>
-<p>單聲道 PBFDKF 回音消除器的 float32 C 實作(Python <code>aec.py</code> 為演算法規格)。一個 hop 的處理鏈:mic 端 HPF → 飽和偵測 → AEC3 matched-filter 延遲估計 + 參考訊號 ring buffer 對齊 → PBFDAF shadow / PBFDKF main 線性濾波 → AEC3 post(殘留回音抑制 RES + CNG)。全部 state 收在單一 <code>Aec</code> struct(caller pool 或單一 heap arena),process 熱路徑零 malloc(<code>make test-zero-heap</code> 實測 50 個 init/process/reset/destroy 週期 allocator 呼叫為 0)。heap 與 caller-pool 兩條建構路徑輸出逐位元相同(<code>test_static_aec</code> 驗證 byte-equal)。</p>
+<p>單聲道 PBFDKF 回音消除器的 float32 C 實作(Python <code>aec.py</code> 為演算法規格)。一個 hop 的處理鏈:mic 端 HPF → 飽和偵測 → AEC3 matched-filter 延遲估計 + 參考訊號 ring buffer 對齊 → PBFDAF shadow / PBFDKF main 線性濾波 → AEC3 post(殘留回音抑制 RES + CNG)。全部 state 收在單一 <code>Aec</code> struct(caller pool 或單一 heap arena),process 熱路徑零 malloc(<code>make test-zero-heap</code> 實測 50 個 init/process/reset/uninit 週期 allocator 呼叫為 0)。caller-pool 與 <code>HEAP_API=1</code> 的 heap 兩組建構輸出逐位元相同(<code>test_static_aec</code> 驗證 byte-equal)。</p>
 <p>沒有任何 NN/NPU 成分:本函式庫是純 DSP,跨 hop 的 state 全部由 C struct 保存,host 不需另存任何 state。<code>AecResidualView</code> / <code>AecLinearView</code> 兩個 seam(<code>aec_get_residual()</code>／<code>aec_get_linear()</code>,搭配 <code>aec_process_linear()</code> + <code>aec_process_residual()</code>)是外接 NN 後級(RES/NR)時的接點,見 <code>AEC/docs/nn_integration_interface.md</code>。</p>
 <div class="tblwrap"><table>
 <tr><th>sr</th><th>fft_size</th><th>hop</th><th>hop 時長</th><th>n_freqs</th><th>filter_length</th><th>n_partitions</th><th>aec_get_mem_size(balanced, MATCHED n=5, NE10 後端實測)</th></tr>
@@ -119,7 +119,7 @@ seam 讀者     view(N-1) 有效至 ↘      view(N) 有效至 ↘        view(N
 </table></div>
 
 <h2>State 表(跨呼叫 state;全部由 C struct 保存)</h2>
-<p class="small">存放者一律是 <code>Aec</code> struct 本體 + 同一塊 pool/arena(<code>aec_init</code>=caller pool、<code>aec_create</code>=一次配置的單一區塊)。無 NPU runtime state、host 不需保存任何東西;<code>aec_reset()</code> 清 runtime state 但保留設定與記憶體。主要區塊(16 kHz/256 格點的實際大小):</p>
+<p class="small">存放者一律是 <code>Aec</code> struct 本體 + 同一塊 pool/arena(<code>aec_init</code>=caller pool;<code>HEAP_API=1</code> 建置的 <code>aec_create</code>=一次配置的單一區塊)。無 NPU runtime state、host 不需保存任何東西;<code>aec_reset()</code> 清 runtime state 但保留設定與記憶體。主要區塊(16 kHz/256 格點的實際大小):</p>
 <div class="tblwrap"><table>
 <tr><th>state 區塊</th><th>shape / 大小</th><th>內容</th></tr>
 <tr><td><code>ref_ring</code></td><td>依 <code>delay_mode</code> 而定:<code>MATCHED</code> = (4×((n−1)×384+501)+hop) 個 float(n=5、16k/256:8,276 ≈ 33,104 B);<code>FIXED</code> = <code>ALIGN16((fixed_delay_samples+hop)×4)</code> B;<code>EXTERNAL_ALIGNED</code> = 0</td><td>遠端參考回看環;<code>current_delay</code> 對齊來源。唯一 helper(C <code>aec_ref_ring_samples()</code>)算容量,<code>get_mem_size</code> 與 carve 共用同一次呼叫</td></tr>

@@ -1,12 +1,13 @@
 /* test_handle_ready.c -- a handle that is not ready is refused by every public entry point that takes an Aec (aec.h).
  *
  * "Not ready" = a zero-filled Aec that was never built (static storage, stack, calloc, a zeroed pool cast to Aec*), the NULL a
- * failed aec_create() returns, and a destroyed pool instance (an aec_create() instance is freed by aec_destroy(), so its pointer
- * is dead); single-channel and array, heap (aec_create) and caller pool (aec_init). A live handle of each kind is the positive
- * control: the same calls must not all be refused. The list of entries is the block
+ * failed build returns, and an ended pool instance (aec_uninit(); an aec_create() instance is freed by aec_destroy(), so its
+ * pointer is dead); single-channel and array, the build's lifecycle set (test_aec_new) and a caller pool (aec_init). A live
+ * handle of each kind is the positive control: the same calls must not all be refused. The list of entries is the block
  * between the BEGIN / END markers in check_refused(); check_handle_entries.py compares it with the prototypes in aec.h.
  *
  * Run from c_impl/:  make test-handle-ready */
+#define AUDIO_LIB_BUILD   /* test: both lifecycle sets are declared in a HEAP_API=1 build */
 #include "aec.h"
 #include "aec_white_box.h"
 #include "aec_test_tuning.h"
@@ -41,7 +42,7 @@ static int all_zero(const void* p, size_t n) {
     return 1;
 }
 
-/* Every call answers the refusal its prototype documents. aec_destroy() and aec_reset() are the repeatable no-ops. */
+/* Every call answers the refusal its prototype documents. aec_uninit(), aec_destroy() and aec_reset() are the repeatable no-ops. */
 static void check_refused(Aec* a, const char* what) {
     static float mic[HOP_MAX * ARRAY_CH], ref[HOP_MAX], out[HOP_MAX];
     static Complex W[ARRAY_CH * NB_MAX], spec[NB_MAX];
@@ -88,10 +89,14 @@ static void check_refused(Aec* a, const char* what) {
     CHECK(all_zero(&at, sizeof at), "%s: aec_array_get_timing zeroes the record", what);
 #endif
     aec_reset(a);
+    aec_uninit(a);
+    aec_uninit(a);
+#ifdef AUDIO_HEAP_API
     aec_destroy(a);
     aec_destroy(a);
+#endif
     /* END entries */
-    CHECK(aec_hop_size(a) == 0, "%s: still refused after reset and repeated destroy", what);
+    CHECK(aec_hop_size(a) == 0, "%s: still refused after reset and repeated uninit", what);
 }
 
 /* The control: a ready handle is not refused by the calls that carry data. */
@@ -147,18 +152,18 @@ static void test_failed_create(int array) {
     char what[96];
     invalid_cfg(&bad, array);
     valid_cfg(&good, array);
-    CHECK((a = aec_create(&bad)) == NULL, "%s: aec_create(invalid cfg) fails", kind);
-    snprintf(what, sizeof what, "%s: the NULL a failed aec_create returns", kind);
+    CHECK((a = test_aec_new(&bad)) == NULL, "%s: build(invalid cfg) fails", kind);
+    snprintf(what, sizeof what, "%s: the NULL a failed build returns", kind);
     check_refused(a, what);
-    CHECK(aec_create(NULL) == NULL, "%s: aec_create(NULL) fails", kind);
-    /* the pointer of a destroyed heap instance is dead; a new create builds a live instance */
-    CHECK((a = aec_create(&good)) != NULL, "%s: aec_create(valid cfg)", kind);
-    snprintf(what, sizeof what, "%s: created", kind);
+    CHECK(test_aec_new(NULL) == NULL, "%s: build(NULL) fails", kind);
+    /* an ended instance's pointer is dead; a new build gives a live instance */
+    CHECK((a = test_aec_new(&good)) != NULL, "%s: build(valid cfg)", kind);
+    snprintf(what, sizeof what, "%s: built", kind);
     check_live(a, what);
-    aec_destroy(a);
-    CHECK((a = aec_create(&good)) != NULL, "%s: aec_create again after a destroy", kind);
-    check_live(a, "re-created");
-    aec_destroy(a);
+    test_aec_free(a);
+    CHECK((a = test_aec_new(&good)) != NULL, "%s: build again after an end", kind);
+    check_live(a, "re-built");
+    test_aec_free(a);
 }
 
 /* AecDebugStatus.n_partitions / delay_period_hops: the values the construction resolved, read back through the public status.
@@ -176,7 +181,7 @@ static void test_debug_status_geometry(int array) {
         aec_tcfg_refresh(&tc);
         tc.t.delay_est_period_s = 0.5f;
         tc.t.n_partitions = explicit_np[k];
-        a = aec_tcfg_create(&tc);
+        a = aec_tcfg_new(&tc);
         CHECK(a != NULL, "%s: status geometry instance", kind);
         if (!a) continue;
         memset(&ds, 0x5A, sizeof ds);
@@ -188,7 +193,7 @@ static void test_debug_status_geometry(int array) {
         CHECK(want_period > 1 && ds.delay_period_hops == want_period, "%s: delay_period_hops %d (want %d)", kind,
               ds.delay_period_hops, want_period);
         CHECK(ds.n_partitions == a->n_partitions, "%s: n_partitions equals the instance's", kind);
-        aec_destroy(a);
+        test_aec_free(a);
     }
 }
 
@@ -212,8 +217,8 @@ static void test_destroyed_pool(int array) {
     if (a) {
         snprintf(what, sizeof what, "%s: static", kind);
         check_live(a, what);
-        aec_destroy(a);
-        snprintf(what, sizeof what, "%s: destroyed static handle", kind);
+        aec_uninit(a);
+        snprintf(what, sizeof what, "%s: ended static handle", kind);
         check_refused(a, what);
     }
     free(pool);

@@ -31,6 +31,7 @@
  * Mutation coverage: run_landing_is_load_bearing() replays the same walk with the exact-landing branch removed and asserts
  * that the residue appears, so assertion 2 is shown to be capable of failing.
  */
+#define AUDIO_LIB_BUILD   /* test: both lifecycle sets are declared in a HEAP_API=1 build */
 #include "aec.h"
 #include "aec_white_box.h"
 #include "aec_internal.h"
@@ -41,6 +42,7 @@
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
+#include "aec_test_new.h"
 
 static int g_fail = 0;
 static int g_pass = 0;
@@ -82,7 +84,7 @@ static Aec *open_aec(AecLevel level, AecResidualMode residual) {
     AecConfig cfg;
     aec_config_from_level(&cfg, level, 16000);
     cfg.residual = residual;
-    return aec_create(&cfg);
+    return test_aec_new(&cfg);
 }
 
 /* ── 1: a ramp of 0 ms, and a completed level ramp, land on the constructed float ─────────────────────────── */
@@ -113,9 +115,9 @@ static void run_immediate_matches_construction(void) {
     CHECK(ramped->a3_sg.split_floor_far_active_live ==
               fresh->a3_sg.split_floor_far_active_live,
           "a completed level ramp lands on the CONSTRUCTED float exactly");
-    aec_destroy(live);
-    aec_destroy(ramped);
-    aec_destroy(fresh);
+    test_aec_free(live);
+    test_aec_free(ramped);
+    test_aec_free(fresh);
 }
 
 /* ── 2: the ramp advances once per hop, monotonically, and lands exactly ── */
@@ -169,7 +171,7 @@ static void run_ramp_timing_and_shape(void) {
     }
     CHECK(a->a3_sg.split_floor_far_active_live == target,
           "ramp: ascending leg lands EXACTLY on the target");
-    aec_destroy(a);
+    test_aec_free(a);
 }
 
 /* ── 3: a retarget mid-ramp continues from the live value ────────────────── */
@@ -216,7 +218,7 @@ static void run_retarget_mid_ramp(void) {
               a->a3_sg.split_floor_far_active_live ==
                   floor_of(LEVEL_DB_BALANCED),
           "mid-ramp: a 0 ms call during a ramp lands now");
-    aec_destroy(a);
+    test_aec_free(a);
 }
 
 /* ── 4 / 6: reset semantics, and nothing else moves ──────────────────────── */
@@ -265,7 +267,7 @@ static void run_reset_and_isolation(void) {
     CHECK(a->a3_sg.cfg.split_floor_dt == floor_of(-30.0f),
           "reset: the dt floor (no ramp, already landed) survives reset "
           "at aggressive's target too, not just far-active");
-    aec_destroy(a);
+    test_aec_free(a);
 }
 
 /* ── 5: rejection is total ───────────────────────────────────────────────── */
@@ -326,7 +328,7 @@ static void run_rejection_is_total(void) {
               a->tun.min_gain_floor_far_active_db == LEVEL_DB_MILD && a->cfg.level == AEC_LEVEL_MILD,
           "rejection: out-of-enum level REFUSED and the stored level untouched (the config "
           "factory falls back to balanced; a setter must not)");
-    aec_destroy(a);
+    test_aec_free(a);
 }
 
 /* ── 7: a lane below AEC_RESIDUAL_FULL never reaches get_gain ───────────── */
@@ -355,7 +357,7 @@ static void run_residual_below_full_is_inert(void) {
                  "retarget is inert by construction and the 4-channel product must retarget its shared post-stage "
                  "suppressor instead", NAMES[m]);
         CHECK(a->a3_sg.split_floor_far_active_live == before_live, msg);
-        aec_destroy(a);
+        test_aec_free(a);
     }
 }
 
@@ -410,7 +412,7 @@ static void run_half_hop_rounding_parity(void) {
         /* Back to the start floor for the next case, immediately. */
         suppression_gain_set_split_floor_far_active_db(&a->a3_sg, LEVEL_DB_MILD, 0.0f);
     }
-    aec_destroy(a);
+    test_aec_free(a);
 }
 
 /* ── 8: NO_FLOOR runtime switching. The gate STEPS immediately (a boolean has no continuous path to walk), exactly like the
@@ -461,9 +463,9 @@ static void run_no_floor_switch(void) {
     CHECK(live->tun.min_gain_split_floor_enabled == 1 && live->cfg.level == AEC_LEVEL_BALANCED,
           "no_floor: stored back as the instance's level");
 
-    aec_destroy(live);
-    aec_destroy(fresh_nf);
-    aec_destroy(fresh_bal);
+    test_aec_free(live);
+    test_aec_free(fresh_nf);
+    test_aec_free(fresh_bal);
 }
 
 /* ── 9: round trip BALANCED -> NO_FLOOR -> AGGRESSIVE, each step matching a
@@ -486,7 +488,7 @@ static void run_no_floor_round_trip(void) {
     CHECK(a->a3_sg.cfg.split_floor_enabled ==
               fresh->a3_sg.cfg.split_floor_enabled,
           "round-trip: leg 1 gate matches a fresh NO_FLOOR instance");
-    aec_destroy(fresh);
+    test_aec_free(fresh);
     run_hops(a, hop, 8, 8);
 
     CHECK(aec_set_level(a, AEC_LEVEL_AGGRESSIVE) == 0,
@@ -501,9 +503,9 @@ static void run_no_floor_round_trip(void) {
           "round-trip: leg 2 gate AND both scalars match a fresh AGGRESSIVE "
           "instance -- the gate re-arming does not leave either scalar "
           "behind at NO_FLOOR's inert value");
-    aec_destroy(fresh);
+    test_aec_free(fresh);
     run_hops(a, hop, 16, 8);
-    aec_destroy(a);
+    test_aec_free(a);
 }
 
 /* AecRes-side NO_FLOOR + aec_res_reset() coverage lives in test_aec_res.c: AecRes is opaque in aec_res_internal.h, and that
@@ -527,7 +529,7 @@ static void run_landing_is_load_bearing(void) {
     CHECK(live != target,
           "mutation: without the exact-landing branch the walk leaves a "
           "residue -- so the landing assertions above can genuinely fail");
-    aec_destroy(a);
+    test_aec_free(a);
 }
 
 /* ── level numbering and the lookup getters ───────────────────────────────

@@ -32,6 +32,7 @@
  * on `noise` is therefore a LOWER BOUND for any mechanism whose cost depends on that path (e.g. `--live-observer`); use
  * `--scene bursts` (non-stationary far-end) or a real `--wav` recording instead.
  */
+#define AUDIO_LIB_BUILD   /* test: both lifecycle sets are declared in a HEAP_API=1 build */
 #include "aec.h"
 #include "cli_level.h"
 #include "wav_io.h"
@@ -45,6 +46,7 @@
 
 #ifdef AEC_TESTING
 #include "aec_test_tuning.h"
+#include "aec_test_new.h"
 #endif
 
 /* ── deterministic synthetic input ─────────────────────────────────────── */
@@ -186,9 +188,9 @@ static Aec* bench_create(const AecConfig* cfg, int live_observer) {
     AecTuning tun;
     aec_testing_tuning_defaults(&tun, cfg);
     tun.live_observer_enabled = live_observer;
-    return aec_testing_create(cfg, &tun);
+    return test_aec_testing_new(cfg, &tun);
 #else
-    return live_observer ? NULL : aec_create(cfg);
+    return live_observer ? NULL : test_aec_new(cfg);
 #endif
 }
 
@@ -263,7 +265,7 @@ static double run_stage(const char* name, const AecConfig* cfg, int live_observe
 
     free(out);
     free(times);
-    aec_destroy(aec);
+    test_aec_free(aec);
 
     double us_per_hop = n_hops > 0 ? (best * 1e6) / (double)n_hops : 0.0;
     double median_us_per_hop = n_hops > 0 ? (median * 1e6) / (double)n_hops : 0.0;
@@ -393,7 +395,7 @@ int main(int argc, char** argv) {
         return 4;
     }
     int hop = aec_hop_size(probe);
-    aec_destroy(probe);
+    test_aec_free(probe);
 
     int n_hops = hop > 0 ? n_samples / hop : 0;
     double audio_seconds = (double)n_hops * hop / (double)sample_rate;

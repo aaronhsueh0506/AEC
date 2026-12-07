@@ -1,28 +1,28 @@
-/* test_lifecycle.c — create/destroy lifecycle regression test.
+/* test_lifecycle.c — lifecycle regression test, with the build's set (test_aec_new / test_aec_free: get_mem_size + init +
+ * uninit in a block by default, create / destroy with HEAP_API=1).
  *
- * Leak check: aec_create() allocates one block of aec_get_mem_size() bytes that holds the Aec and every sub-module array
- * (aec.c: aec_carve(), shared by aec_create() and aec_init()); aec_destroy() frees it with one free(). This test repeatedly
- * create/process/reset/destroy's an Aec (single-channel and array) so a leak checker
- * (`leaks --atExit`) run over it shows there is no per-cycle leak: a real
- * leak would show up as N-times-repeated allocations; a correct teardown
- * stays flat regardless of the iteration count.
+ * Leak check: an instance is one block of aec_get_mem_size() bytes that holds the Aec and every sub-module array (aec.c:
+ * aec_carve()). This test repeatedly builds/processes/resets/ends an Aec (single-channel and array) so a leak checker
+ * (`leaks --atExit`) run over it shows there is no per-cycle leak: a real leak would show up as N-times-repeated
+ * allocations; a correct teardown stays flat regardless of the iteration count.
  *
- * Allocation-failure safety: this test doesn't force an OOM (there's no
- * portable way to do that here), but it does exercise the two cheap,
- * always-checkable safety properties:
- *   - aec_destroy(NULL) is a safe no-op.
- *   - Calling aec_destroy() twice on the same aec_init() instance is safe (idempotent: the second call frees nothing and
- *     dereferences nothing already freed). An aec_create() instance is freed by aec_destroy(); its pointer is dead.
- *   - A destroyed pool instance is refused by the entry points (aec.h, "A handle that is not ready"): process calls answer
+ * Safety properties:
+ *   - aec_uninit(NULL) (and aec_destroy(NULL) in a heap build) is a safe no-op.
+ *   - Calling aec_uninit() twice on the same instance is safe: the second call sees the zeroed handle and returns. In a heap
+ *     build, aec_destroy() on an ended aec_init() instance does nothing, and an aec_create() instance is freed (its pointer
+ *     is dead).
+ *   - An ended pool instance is refused by the entry points (aec.h, "A handle that is not ready"): process calls answer
  *     AEC_ERR_ARG and aec_get_linear() zeroes *out.
  *
  * Run from c_impl/:  make test-lifecycle
  * Leak check (macOS):  leaks --atExit -- "$(make -s print-bin-dir)/test_lifecycle"
  */
+#define AUDIO_LIB_BUILD   /* test: both lifecycle sets are declared in a HEAP_API=1 build */
 #include "aec.h"
 #include "aec_internal.h"
 #include "aec_view_internal.h"
 #include "aec_pool_test_util.h"
+#include "aec_test_new.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -36,7 +36,7 @@ static int g_pass = 0;
         else         { printf("pass: %s\n", (msg)); g_pass++; } \
     } while (0)
 
-/* One create -> 5 hops of process -> reset -> destroy cycle. Returns 1 on
+/* One build -> 5 hops of process -> reset -> end cycle. Returns 1 on
  * success (matching this test's own pass/fail convention), 0 on any
  * failure. Uses a fresh zeroed near/far hop each call (silence in, silence
  * out is a fine smoke signal here — this test is about the allocation
@@ -44,10 +44,10 @@ static int g_pass = 0;
  * test_static_aec.c / the render byte-identity gate). */
 static int run_one_cycle(const AecConfig* cfg) {
     Aec *a = NULL;
-    if ((a = aec_create(cfg)) == NULL) return 0;
+    if ((a = test_aec_new(cfg)) == NULL) return 0;
 
     int hop = aec_hop_size(a);
-    if (hop <= 0 || hop > 4096) { aec_destroy(a); return 0; }
+    if (hop <= 0 || hop > 4096) { test_aec_free(a); return 0; }
 
     float mic[4096] = {0};
     float ref[4096] = {0};
@@ -61,26 +61,26 @@ static int run_one_cycle(const AecConfig* cfg) {
         aec_process(a, mic, ref, out);
     }
 
-    aec_destroy(a);
+    test_aec_free(a);
     return 1;
 }
 
-/* The same cycle on a four-microphone array instance: the heap block holds the control block, the lanes and the estimator. */
+/* The same cycle on a four-microphone array instance: the block holds the control block, the lanes and the estimator. */
 #ifndef AEC_NO_ARRAY
 static int run_one_array_cycle(const AecConfig* cfg) {
-    Aec* a = aec_create(cfg);
+    Aec* a = test_aec_new(cfg);
     if (!a) return 0;
     int hop = aec_hop_size(a);
-    if (hop <= 0 || hop > 1024) { aec_destroy(a); return 0; }
+    if (hop <= 0 || hop > 1024) { test_aec_free(a); return 0; }
     static float mics[1024 * AEC_ARRAY_MICS], ref[1024];
     for (int i = 0; i < 5; ++i) {
-        if (aec_process_linear(a, mics, ref) != AEC_OK) { aec_destroy(a); return 0; }
+        if (aec_process_linear(a, mics, ref) != AEC_OK) { test_aec_free(a); return 0; }
     }
     aec_reset(a);
     for (int i = 0; i < 5; ++i) {
-        if (aec_process_linear(a, mics, ref) != AEC_OK) { aec_destroy(a); return 0; }
+        if (aec_process_linear(a, mics, ref) != AEC_OK) { test_aec_free(a); return 0; }
     }
-    aec_destroy(a);
+    test_aec_free(a);
     return 1;
 }
 
@@ -94,7 +94,7 @@ static void test_array_cycles(int n_iters) {
         if (!run_one_array_cycle(&cfg)) { all_ok = 0; break; }
     }
     char label[96];
-    snprintf(label, sizeof(label), "%d array create->process_linear(x5)->reset->process_linear(x5)->destroy cycles all succeed", n_iters);
+    snprintf(label, sizeof(label), "%d array build->process_linear(x5)->reset->process_linear(x5)->end cycles all succeed", n_iters);
     CHECK(all_ok, label);
 }
 #endif
@@ -110,18 +110,22 @@ static void test_cycles(int n_iters) {
 
     char label[96];
     snprintf(label, sizeof(label),
-             "%d create->process(x5)->reset->process(x5)->destroy cycles all succeed",
+             "%d build->process(x5)->reset->process(x5)->end cycles all succeed",
              n_iters);
     CHECK(all_ok, label);
 }
 
-/* aec_destroy(NULL): documented as a safe no-op (aec.c: `if (!a) return;`). */
-static void test_destroy_null(void) {
+/* Ending NULL is a safe no-op. */
+static void test_end_null(void) {
+    aec_uninit(NULL);
+    CHECK(1, "aec_uninit(NULL) does not crash");
+#ifdef AUDIO_HEAP_API
     aec_destroy(NULL);
     CHECK(1, "aec_destroy(NULL) does not crash");
+#endif
 }
 
-/* The process and view entry points on a destroyed pool instance (the pool is still alive). */
+/* The process and view entry points on an ended pool instance (the pool is still alive). */
 static void check_destroyed_single(Aec* a, const char* what) {
     static float mic[4096], ref[4096], out[4096];
     AecLinearView lv;
@@ -143,8 +147,9 @@ static void check_destroyed_single(Aec* a, const char* what) {
     CHECK(declared == sizeof lv && n == sizeof lv, msg);
 }
 
-/* Heap path: aec_destroy() frees the block that holds the instance, so the pointer is dead afterwards; a new aec_create()
- * builds a working instance. Pool path: aec_destroy() is idempotent and leaves the handle refused. */
+#ifdef AUDIO_HEAP_API
+/* aec_destroy() frees the block that holds an aec_create() instance, so the pointer is dead afterwards; a new aec_create()
+ * builds a working instance. */
 static void test_destroy_heap(void) {
     AecConfig cfg;
     aec_config_from_level(&cfg, AEC_LEVEL_BALANCED, 16000);
@@ -163,31 +168,36 @@ static void test_destroy_heap(void) {
     CHECK(created && aec_hop_size(a) == hop, "destroy (heap path): aec_create() after a destroy builds the same instance");
     aec_destroy(a);
 }
+#endif
 
-static void test_double_destroy_static(void) {
+static void test_double_uninit(void) {
     AecConfig cfg;
     aec_config_from_level(&cfg, AEC_LEVEL_BALANCED, 16000);
 
     size_t sz = aec_get_mem_size(&cfg);
-    CHECK(sz > 0, "double-destroy (static-pool path): aec_get_mem_size() > 0");
+    CHECK(sz > 0, "double uninit: aec_get_mem_size() > 0");
     if (sz == 0) return;
 
     void* pool = aec_test_pool_alloc(sz);
-    CHECK(pool != NULL, "double-destroy (static-pool path): aligned pool");
+    CHECK(pool != NULL, "double uninit: aligned pool");
     if (!pool) return;
 
     Aec* a = aec_init(pool, sz, &cfg);
-    CHECK(a != NULL, "double-destroy (static-pool path): aec_init() succeeds");
+    CHECK(a != NULL, "double uninit: aec_init() succeeds");
     if (!a) { free(pool); return; }
 
     int hop = aec_hop_size(a);
     float mic[4096] = {0}, ref[4096] = {0}, out[4096];
     if (hop > 0 && hop <= 4096) aec_process(a, mic, ref, out);
 
-    aec_destroy(a);
-    aec_destroy(a);   /* second call must not double-free / use-after-free */
-    CHECK(1, "double-destroy (static-pool path): second aec_destroy() does not crash");
-    check_destroyed_single(a, "destroyed static handle");
+    aec_uninit(a);
+    aec_uninit(a);   /* the second call sees the zeroed handle */
+    CHECK(1, "double uninit: second aec_uninit() does not crash");
+#ifdef AUDIO_HEAP_API
+    aec_destroy(a);   /* an ended aec_init() instance: nothing to free */
+    CHECK(1, "double uninit: aec_destroy() on an ended aec_init() instance does not crash");
+#endif
+    check_destroyed_single(a, "ended pool handle");
 
     free(pool);
 }
@@ -239,7 +249,7 @@ static void test_public_views(void) {
     uint32_t rng = 7u;
     int h, i, hop, ok = 1;
     aec_config_from_level(&cfg, AEC_LEVEL_BALANCED, 16000);
-    a = aec_create(&cfg);
+    a = test_aec_new(&cfg);
     CHECK(a != NULL, "public views: single-channel instance");
     if (!a) return;
     hop = aec_hop_size(a);
@@ -248,7 +258,7 @@ static void test_public_views(void) {
         if (aec_process(a, mic, ref, out) != AEC_OK) ok = 0;
     }
     CHECK(ok && public_views_match(a, 1), "public views: single channel, public fields equal the complete views'");
-    aec_destroy(a);
+    test_aec_free(a);
 #ifndef AEC_NO_ARRAY
     {
         static float mics[512 * 4];
@@ -258,7 +268,7 @@ static void test_public_views(void) {
         aec_config_from_level(&cfg, AEC_LEVEL_BALANCED, 16000);
         cfg.n_mics = AEC_ARRAY_MICS;
         cfg.residual = AEC_RESIDUAL_ESTIMATE;
-        a = aec_create(&cfg);
+        a = test_aec_new(&cfg);
         CHECK(a != NULL, "public views: array instance");
         if (!a) return;
         hop = aec_hop_size(a);
@@ -275,7 +285,7 @@ static void test_public_views(void) {
             if (aec_process_linear(a, mics, ref) != AEC_OK || aec_process_residual(a, &beam) != AEC_OK) ok = 0;
         }
         CHECK(ok && public_views_match(a, 1), "public views: array, public fields equal the complete views'");
-        aec_destroy(a);
+        test_aec_free(a);
     }
 #endif
 }
@@ -291,9 +301,11 @@ int main(void) {
 #endif
 
     test_public_views();
-    test_destroy_null();
+    test_end_null();
+#ifdef AUDIO_HEAP_API
     test_destroy_heap();
-    test_double_destroy_static();
+#endif
+    test_double_uninit();
 
     printf("\n%d passed, %d failed\n", g_pass, g_fail);
     if (g_fail == 0) printf("PASS\n");

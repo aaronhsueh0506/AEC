@@ -1,12 +1,13 @@
 /* Strict zero-heap acceptance test for the caller-owned pool path.
  *
  * Proves that AEC makes no malloc/calloc/realloc/free calls across:
- *   aec_init -> N hops aec_process -> aec_reset -> N hops -> aec_destroy
+ *   aec_init -> N hops aec_process -> aec_reset -> N hops -> aec_uninit
  * for 50 lifecycles. The platform-specific allocator hook lives in
  * audiolib/common/test/zero_heap_hook.c. Run with `make test-zero-heap`;
  * -fno-builtin is required so the hook sanity allocation cannot be optimized
  * away.
  */
+#define AUDIO_LIB_BUILD   /* test: both lifecycle sets are declared in a HEAP_API=1 build */
 #include "aec.h"
 #include "aec_internal.h"
 #include "aec_res_internal.h"
@@ -123,8 +124,8 @@ int main(void) {
         if (run_phase(aec, hop, HOPS_PER_PHASE) != 0) {
             fprintf(stderr, "FAIL: non-finite output post-reset cycle %d\n", cycle); failures++; break;
         }
-        aec_destroy(aec);   /* pool path: must be a true no-op */
-        aec_destroy(aec);   /* idempotent: second call must also be a no-op */
+        aec_uninit(aec);   /* zeroes the pool's instance bytes, frees nothing */
+        aec_uninit(aec);   /* the second call sees the zeroed handle */
         if (run_res_cycle(res_pool, res_need, &cfg) != 0) {
             fprintf(stderr, "FAIL: aec_res cycle %d\n", cycle); failures++; break;
         }
@@ -141,7 +142,7 @@ int main(void) {
     free(pool);
     free(res_pool);
     if (failures) return 1;
-    printf("PASS: %d init/process/reset/destroy cycles, allocator calls all "
-           "zero (init->destroy strict zero-heap)\n", LIFECYCLES);
+    printf("PASS: %d init/process/reset/uninit cycles, allocator calls all "
+           "zero (init->uninit strict zero-heap)\n", LIFECYCLES);
     return 0;
 }

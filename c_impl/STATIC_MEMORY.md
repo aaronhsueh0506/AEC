@@ -1,21 +1,22 @@
 # Static-memory API
 
-AEC supports both heap construction (`aec_create`, one allocation that `aec_destroy` frees) and caller-owned static
-memory (`aec_get_mem_size` + `aec_init`). `Aec` is opaque: a caller never holds one by value or asks for its size; the
-pool size is `aec_get_mem_size()`. The processing algorithm and output are identical within the same FFT backend.
+AEC is built in caller-owned static memory: `aec_get_mem_size`, `aec_init`, `aec_uninit`. A `make HEAP_API=1` build
+declares the heap pair `aec_create` / `aec_destroy` (one allocation that `aec_destroy` frees) instead of those three; the
+default headers and archive have no `aec_create` / `aec_destroy`, and the two sets are not mixed. `Aec` is opaque: a
+caller never holds one by value or asks for its size; the pool size is `aec_get_mem_size()`. The processing algorithm and output are identical within the same FFT backend.
 
 ## Contract
 
 - Call `aec_get_mem_size(&cfg)` after the final sample-rate/FFT configuration.
 - Provide one writable, 16-byte-aligned pool of at least that size.
-- Keep the pool alive until the last `aec_process` and `aec_destroy` call.
+- Keep the pool alive until the last `aec_process` and `aec_uninit` call.
 - `aec_init` returns `NULL` for an invalid config, alignment or pool size.
-- `aec_destroy` releases heap instances. For pool instances it releases nothing
-  (it only drops internal references, marks the handle destroyed and may be called again); the caller still
-  owns and releases the pool.
+- `aec_uninit` ends the instance: it zeroes the `aec_get_mem_size()` bytes `aec_init` used, accepts `NULL`, and a second
+  call does nothing; the caller then frees or reuses the pool. For an array instance (`n_mics = 4`) one call also ends
+  the four lanes, the shared delay estimator and the FFT carved in the same pool.
 - The static path performs no heap allocation from initialization through
-  destruction. `test/test_zero_heap_aec.c` enforces this.
-- Heap construction also aligns its block to 16 bytes explicitly; an ILP32
+  `aec_uninit`. `test/test_zero_heap_aec.c` enforces this.
+- A `HEAP_API=1` build's `aec_create` aligns its block to 16 bytes explicitly; an ILP32
   allocator's natural 8-byte alignment is insufficient for carved subobjects.
 - Pool sizes and public structure layouts belong to the compiled ABI. Query
   them on the target; do not reuse an ARM64 pool-size literal or raw instance
@@ -49,7 +50,7 @@ float *ref = (float *)malloc((size_t)hop * sizeof *ref);
 float *out = (float *)malloc((size_t)hop * sizeof *out);
 if (!mic || !ref || !out) {
     free(mic); free(ref); free(out);
-    aec_destroy(aec);
+    aec_uninit(aec);
     free(pool);
     return 1;
 }
@@ -60,7 +61,7 @@ while (read_block(mic, ref, hop)) {
 }
 
 free(mic); free(ref); free(out);
-aec_destroy(aec);
+aec_uninit(aec);
 free(pool);
 ```
 <!-- docs-smoke:end -->
@@ -191,7 +192,7 @@ All placement follows the same 16-byte alignment rules used by
 `aec_get_mem_size`. An array instance holds, in the same way, the four lane pools, the shared estimator and ring, and the
 fusion buffers; the lanes are initialised inside the array's pool and nothing is allocated outside it.
 
-Two tables are built into the pool by `aec_init()` / `aec_create()` instead of living in flash at full size: the synthesis window
+Two tables are built into the pool by `aec_init()` instead of living in flash at full size: the synthesis window
 (`fft_size` floats, mirrored from a 513-float half table without libm; the pointer `aec_synthesis_window()` returns lives in the
 pool, so a borrower such as an `AcIstft` must not outlive the `Aec`) and the ENR/SU gain-threshold tables of the residual gain
 stage (run-length coded in flash, `4 * ALIGN16(n_bins * 4)` B decoded: 2,112 / 4,160 / 8,256 B at 16 kHz / 256, 16 kHz / 512, 48 kHz / 1024). Both exist once
@@ -228,7 +229,7 @@ The array tests are `make test-aec-array`, `make test-aec-array-2` and `make tes
 instance or a lane does not end exactly at the size `aec_get_mem_size()` reported (`make test-split-entry-2` sweeps every instance kind). Call order, sequence diagrams and the
 parameter tables are on [the HTML pages](../docs/html/reference/aec_usage.html).
 
-Heap-vs-pool equality is checked by `make test-static-aec`.
+`make test-static-aec` checks a caller-pool instance byte for byte against one built with the build's own lifecycle set.
 `make test-zero-heap` runs the allocator-hook acceptance test for the complete
 static-pool lifecycle.
 

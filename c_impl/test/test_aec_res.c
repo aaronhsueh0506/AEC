@@ -14,6 +14,7 @@
  *     branches of the low-render detector and the far-active latch, on every
  *     grid and level.
  */
+#define AUDIO_LIB_BUILD   /* test: both lifecycle sets are declared in a HEAP_API=1 build */
 #include "src/aec_res.c"
 #include "aec_white_box.h"
 #include "aec_ref_tables.h"
@@ -22,6 +23,7 @@
 
 #include <stdio.h>
 #include <stdlib.h>
+#include "aec_test_new.h"
 
 static int g_pass, g_fail;
 #define CHECK(cond, ...) \
@@ -100,7 +102,7 @@ static void test_config(void) {
             res_mem = aligned_block(need);
             r = aec_res_init(res_mem, need, &cfg);
             CHECK(r != NULL, "%s: aec_res_init", id);
-            CHECK((heap_lane = aec_create(&cfg)) != NULL, "%s: aec_create", id);
+            CHECK((heap_lane = test_aec_new(&cfg)) != NULL, "%s: aec_create", id);
             pool = aligned_block(aec_get_mem_size(&cfg));
             pool_lane = aec_init(pool, aec_get_mem_size(&cfg), &cfg);
             CHECK(pool_lane != NULL, "%s: aec_init", id);
@@ -123,8 +125,8 @@ static void test_config(void) {
             CHECK(tun_matches_ref(&r->sg.tun, GRIDS[g][0], GRIDS[g][1]),
                   "%s: tables survive aec_res_reset and a level change", id);
 
-            aec_destroy(heap_lane);
-            aec_destroy(pool_lane);
+            test_aec_free(heap_lane);
+            aec_uninit(pool_lane);
             free(pool);
             free(res_mem);
         }
@@ -442,7 +444,7 @@ static void test_initial_phase(void) {
         AecResInput in;
         char id[32];
         snprintf(id, sizeof id, "%d/%d", GRIDS[g][0], GRIDS[g][1]);
-        if (!r || !r_on || (lane = aec_create(&cfg)) == NULL) { CHECK(0, "%s: setup", id); continue; }
+        if (!r || !r_on || (lane = test_aec_new(&cfg)) == NULL) { CHECK(0, "%s: setup", id); continue; }
 
         memset(&ref, 0, sizeof ref);
         n = ref.n_freqs = lane->n_freqs;
@@ -500,7 +502,7 @@ static void test_initial_phase(void) {
         CHECK(r->sg.initial_state == 0 && ref.post_sg.initial_state == 0,
               "%s: the stage leaves the initial state when all filters converged", id);
 
-        aec_destroy(lane);
+        test_aec_free(lane);
         free(ref.post_sg_storage); free(ref.post_near_power); free(ref.error_power);
         free(ref.render_i16); free(err); free(near); free(r2); free(cn); free(rend);
         free(mem); free(mem_on);

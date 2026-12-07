@@ -25,10 +25,12 @@
  *       $(make -s -C ../../audiolib/common print-lib-path) -lm \
  *       -o bin/test_reset_parity
  */
+#define AUDIO_LIB_BUILD   /* test: both lifecycle sets are declared in a HEAP_API=1 build */
 #include "aec.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "aec_test_new.h"
 
 /* Long enough that the main filter is well past its startup gates, the
  * delay estimator has locked, and the ERLE/leakage trackers hold real
@@ -116,7 +118,7 @@ static int case_run(int sr, int fft_size, int ctx_only) {   /* ctx_only: the spl
     cfg.fft_size = fft_size;
     cfg.residual = AEC_RESIDUAL_FULL;
 
-    if ((fresh = aec_create(&cfg)) == NULL || (warmed = aec_create(&cfg)) == NULL) {
+    if ((fresh = test_aec_new(&cfg)) == NULL || (warmed = test_aec_new(&cfg)) == NULL) {
         printf("FAIL: aec_create sr=%d fft=%d\n", sr, fft_size);
         g_fail++;
         return 0;
@@ -180,8 +182,8 @@ static int case_run(int sr, int fft_size, int ctx_only) {   /* ctx_only: the spl
            first_bad);
     if (ok) g_pass++; else g_fail++;
 
-    aec_destroy(fresh);
-    aec_destroy(warmed);
+    test_aec_free(fresh);
+    test_aec_free(warmed);
     free(mic); free(ref); free(out_a); free(out_b);
     free(formed_a); free(espec_a);
     return ok;

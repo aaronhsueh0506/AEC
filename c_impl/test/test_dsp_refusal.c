@@ -11,6 +11,7 @@
  * and the reference.
  *
  * Run from c_impl/:  make test-dsp-refusal */
+#define AUDIO_LIB_BUILD   /* test: both lifecycle sets are declared in a HEAP_API=1 build */
 #include "aec.h"
 #include "aec_view_internal.h"
 #include "aec_pool_test_util.h"
@@ -21,6 +22,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "aec_test_new.h"
 
 #define NB_MAX     513
 #define HOP_MAX    512
@@ -101,7 +103,7 @@ static Aec* make(const Grid* g, int mode) {
     aec_config_from_level(&c, AEC_LEVEL_BALANCED, g->sr);
     c.fft_size = g->fft;
     c.residual = (AecResidualMode)mode;
-    return aec_create(&c);
+    return test_aec_new(&c);
 }
 
 /* Everything a caller can read after an accepted hop is finite (views as far as the mode reaches, out, the power trackers). */
@@ -186,7 +188,7 @@ static void run_row(const Grid* g, int mode, Entry e, const Poison* p) {
     char tag[160];
     snprintf(tag, sizeof tag, "%s %s %s %s", g->name, MODE_NAME[mode], ENTRY_NAME[e], p->name);
     g_rows++;
-    if (!a || (e == E_SHARED && !donor)) { CHECK(0, "%s: create", tag); aec_destroy(a); aec_destroy(donor); return; }
+    if (!a || (e == E_SHARED && !donor)) { CHECK(0, "%s: create", tag); test_aec_free(a); test_aec_free(donor); return; }
     hop = aec_hop_size(a);
     for (h = 0; h < HOPS; ++h) {
         int rc;
@@ -262,7 +264,7 @@ static void run_row(const Grid* g, int mode, Entry e, const Poison* p) {
     CHECK(accepted_bad == 0, "%s: %d accepted hops left a non-finite result", tag, accepted_bad);
     CHECK(refused < 0 || (compared == HOPS - 1 - refused && differ == 0),
           "%s: %d of %d hops after the refusal differ from a fresh instance", tag, differ, compared);
-    aec_destroy(a); aec_destroy(donor); aec_destroy(fresh); aec_destroy(fresh_donor);
+    test_aec_free(a); test_aec_free(donor); test_aec_free(fresh); test_aec_free(fresh_donor);
 }
 
 /* Large finite samples, mic and ref, every mode, aec_process(): an accepted hop never leaves a non-finite result. */
@@ -292,7 +294,7 @@ static void run_sweep(const Grid* g) {
                       side ? "ref" : "mic", (double)values[v], bad);
                 CHECK(values[v] < 1e20f || refused > 0, "sweep %s %s %s %g: an overflowing sample is refused", g->name,
                       MODE_NAME[mode], side ? "ref" : "mic", (double)values[v]);
-                aec_destroy(a);
+                test_aec_free(a);
             }
 }
 
@@ -322,7 +324,7 @@ static void run_full_scale_controls(const Grid* g) {
                 }
                 CHECK(bad == 0, "control %s %s %s %s: %d hops refused or not finite", g->name, MODE_NAME[mode], ENTRY_NAME[e],
                       sig == 0 ? "silence" : sig == 1 ? "full-scale square" : "full-scale DC", bad);
-                aec_destroy(a);
+                test_aec_free(a);
             }
 }
 
@@ -335,7 +337,7 @@ static void run_nonfinite_inputs(const Grid* g) {
         for (side = 0; side < 2; ++side) {
             Aec* a = make(g, AEC_RESIDUAL_FULL);
             Aec* t = make(g, AEC_RESIDUAL_FULL);
-            if (!a || !t) { CHECK(0, "nonfinite create"); aec_destroy(a); aec_destroy(t); return; }
+            if (!a || !t) { CHECK(0, "nonfinite create"); test_aec_free(a); test_aec_free(t); return; }
             hop = aec_hop_size(a);
             g_rows++;
             differ = 0;
@@ -358,7 +360,7 @@ static void run_nonfinite_inputs(const Grid* g) {
             }
             CHECK(differ == 0, "%s nonfinite %d/%d: %d hops differ from an instance that never saw the hop", g->name, b, side,
                   differ);
-            aec_destroy(a); aec_destroy(t);
+            test_aec_free(a); test_aec_free(t);
         }
 }
 
@@ -373,7 +375,7 @@ static void run_array_row(void) {
     aec_config_from_level(&c, AEC_LEVEL_BALANCED, 16000);
     c.n_mics = AEC_ARRAY_MICS;
     c.residual = AEC_RESIDUAL_ESTIMATE;
-    a = aec_create(&c);
+    a = test_aec_new(&c);
     if (!a) { CHECK(0, "array create"); return; }
     hop = aec_hop_size(a);
     n = hop + 1;
@@ -400,12 +402,12 @@ static void run_array_row(void) {
         if (rc == AEC_OK) continue;
         refused = h;
         CHECK(rc == AEC_ERR_DSP && h == POISON_HOP, "array: hop %d refused with %d", h, rc);
-        fresh = aec_create(&c);
+        fresh = test_aec_new(&c);
         if (!fresh) break;
     }
     CHECK(refused == POISON_HOP && differ == 0, "array: refused on hop %d, %d later hops differ from a fresh instance", refused,
           differ);
-    aec_destroy(a); aec_destroy(fresh);
+    test_aec_free(a); test_aec_free(fresh);
 }
 
 /* ---- the array's lanes are checked as single channels ---------------------------------------------------------------- */
@@ -422,7 +424,7 @@ static Aec* make_array(const Grid* g, int mode) {
     c.fft_size = g->fft;
     c.n_mics = AEC_ARRAY_MICS;
     c.residual = (AecResidualMode)mode;
-    return aec_create(&c);
+    return test_aec_new(&c);
 }
 
 /* Lane ch hears the scene's echo at gain 1 - ch/8. */
@@ -549,7 +551,7 @@ static void run_array_lane_row(const Grid* g, int mode, int lane, int poison) {
     CHECK(accepted_bad == 0, "%s: %d accepted hops left a non-finite result", tag, accepted_bad);
     CHECK(refused < 0 || (compared == HOPS - 1 - refused && differ == 0),
           "%s: %d of %d hops after the refusal differ from a fresh instance", tag, differ, compared);
-    aec_destroy(a); aec_destroy(fresh);
+    test_aec_free(a); test_aec_free(fresh);
 }
 
 /* Large finite samples on lane 0 (the capture proxy), lane 3 or the reference: an accepted hop never hands out a non-finite
@@ -591,7 +593,7 @@ static void run_array_sweep(const Grid* g) {
                       MODE_NAME[mode], target[t] < 0 ? "ref" : target[t] ? "lane 3" : "lane 0", (double)values[v], bad);
                 CHECK(values[v] < 1e20f || refused > 0, "array sweep %s %s %s %g: an overflowing sample is refused", g->name,
                       MODE_NAME[mode], target[t] < 0 ? "ref" : target[t] ? "lane 3" : "lane 0", (double)values[v]);
-                aec_destroy(a);
+                test_aec_free(a);
             }
 }
 
@@ -622,7 +624,7 @@ static void run_array_controls(const Grid* g) {
             }
             CHECK(bad == 0, "array control %s %s %s: %d hops refused or not finite", g->name, MODE_NAME[mode],
                   sig == 0 ? "silence" : sig == 1 ? "full-scale square" : "full-scale DC", bad);
-            aec_destroy(a);
+            test_aec_free(a);
         }
 }
 #endif

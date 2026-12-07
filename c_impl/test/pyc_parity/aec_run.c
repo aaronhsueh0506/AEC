@@ -36,6 +36,7 @@
  *
  * No algorithm lives here: it is a thin driver over aec.h. The hop loop matches the Python runner
  * (`for i in range(0, n - hop, hop)`), i.e. the same number of hops from the same samples. */
+#define AUDIO_LIB_BUILD   /* test: both lifecycle sets are declared in a HEAP_API=1 build */
 #include "aec.h"
 #include "aec_view_internal.h"
 #include "../aec_white_box.h"
@@ -46,6 +47,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "../aec_test_new.h"
 
 static float *load_f32(const char *path, long *n) {
     FILE *f = fopen(path, "rb");
@@ -74,13 +76,13 @@ static int hpf_only(int argc, char **argv) {
     /* One hop-sized call per block, like aec_process: the filter state carries across calls. */
     AecConfig cfg; aec_config_from_level(&cfg, AEC_LEVEL_BALANCED, sr);
     int hop = cfg.fft_size / 2;
-    Hpf *h = hpf_create(cutoff, sr);
+    Hpf *h = test_hpf_new(cutoff, sr);
     if (!h) { fprintf(stderr, "aec_run: hpf_create rejected cutoff=%g sr=%d\n", (double)cutoff, sr); return 3; }
     for (long i = 0; i < n; i += hop) hpf_process(h, x + i, (int)((n - i) < hop ? (n - i) : hop));
     FILE *o = fopen(argv[3], "wb");
     if (!o) return 2;
     fwrite(x, 4, (size_t)n, o); fclose(o);
-    hpf_destroy(h); free(x);
+    test_hpf_free(h); free(x);
     return 0;
 }
 
@@ -118,7 +120,7 @@ int main(int argc, char **argv) {
     const int split = !with_res && want_ctx;
     cfg->residual = (with_res || want_ctx) ? AEC_RESIDUAL_FULL : AEC_RESIDUAL_OFF;
     Aec *a = NULL;
-    if ((a = aec_tcfg_create(&tc)) == NULL) { fprintf(stderr, "aec_run: aec_create failed (sr=%d fft=%d)\n", sr, fft); return 3; }
+    if ((a = aec_tcfg_new(&tc)) == NULL) { fprintf(stderr, "aec_run: aec_create failed (sr=%d fft=%d)\n", sr, fft); return 3; }
     int hop = aec_hop_size(a);
     long n = nm < nr ? nm : nr;
 
@@ -188,7 +190,7 @@ int main(int argc, char **argv) {
     if (fd) fclose(fd);
     fprintf(stderr, "aec_run: %ld hops hop=%d sr=%d fft=%d level=%s obs=%d hpf=%d res=%d cng=%d ctx=%d\n", h, hop, sr, fft,
             argv[6], tc.t.live_observer_enabled, tc.t.enable_highpass, with_res, cfg->enable_cng, want_ctx);
-    aec_destroy(a);
+    test_aec_free(a);
     free(out); free(zeros); free(mic); free(ref);
     return 0;
 }

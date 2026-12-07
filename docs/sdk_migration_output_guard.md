@@ -9,7 +9,7 @@ context API 的應用。只呼叫 `aec_process()`（`AecConfig.residual` 維持�
 > 以及 `AecConfig` 的 `enable_res`／`return_res_context`／`spatial_linear_context` 三個旗標與 `AEC_CONTEXT_*` 常數都已移除，
 > 改為 `AecConfig.residual` 與 `aec_process_linear()`／`aec_process_residual()`／`aec_get_linear()`／`aec_get_residual()`。
 > 本文出現的上述**舊名**都只在對照表與「舊寫法」中，標明為舊名。同一輪還有建立、設定與標頭配置的不相容變更（`Aec` 不透明、
-> `aec_create()` 回傳指標、`AecConfig` 只剩 12 個欄位等），舊名與新寫法在 §3.3。
+> `Aec` 只以指標持有、`AecConfig` 只剩 12 個欄位等），舊名與新寫法在 §3.3。
 
 相關文件：`reference/integration.md` §8.1（進入點與分析 seam／渲染底座）、§8.3
 （`aec_get_residual()`／`aec_apply_gain()`／`aec_post_reset_serial()` 的完整語意）、§8.7（單聲道整鏈）；
@@ -82,8 +82,8 @@ context API 的應用。只呼叫 `aec_process()`（`AecConfig.residual` 維持�
 
 | 舊名（已移除） | 新寫法 |
 |---|---|
-| `Aec x; aec_create(&x, &cfg);`、`calloc(1, sizeof(Aec))`、`sizeof(Aec)`、`x.field`／`x->field` | `Aec` 不透明：`Aec* a = aec_create(&cfg);`（`aec.h` 只剩 `typedef struct Aec Aec;`）。呼叫端不能以值持有它，也不能取大小或讀欄位 |
-| `aec_destroy(&x);` 再 `free(...)`（heap 實例） | `aec_destroy(a);` 剛好一次，它釋放那一整塊；之後指標失效，**不可再 `free`、再 destroy 或再讀**。`aec_init()` 的 pool 實例不變：`aec_destroy()` 不釋放記憶體，pool 仍由呼叫端回收 |
+| `Aec x; aec_create(&x, &cfg);`、`calloc(1, sizeof(Aec))`、`sizeof(Aec)`、`x.field`／`x->field` | `Aec` 不透明：`bytes = aec_get_mem_size(&cfg)`，呼叫端配置 16-byte 對齊的記憶池，`Aec* a = aec_init(pool, bytes, &cfg);`（`aec.h` 只剩 `typedef struct Aec Aec;`）。呼叫端不能以值持有它，也不能取大小或讀欄位 |
+| `aec_destroy(&x);` 再 `free(...)`（heap 實例） | `aec_uninit(a);` 清零 init 用過的位元組（NULL 安全，重複呼叫無作用），之後呼叫端 `free(pool)` 或重用記憶池；`aec_uninit()` 之後不可再讀該實例。`HEAP_API=1` 的建置改宣告 `aec_create(&cfg)`／`aec_destroy(a)`（剛好一次，它釋放整塊，之後不可再 `free`），不含上述 pool 函式 |
 | `aec_config_defaults(&cfg, sr)` 與手動填 `cfg.filter_length`、`cfg.mu`、`cfg.enable_shadow`、`cfg.enable_highpass`、`cfg.delay_est_period_s` 等 | `aec_config_from_level(&cfg, level, sr)`。`AecConfig` 只剩 12 個欄位（`aec.h`），其餘是函式庫內部由 `(sample_rate, fft_size, n_mics, level)` 推導的調校值，呼叫端不能設定 |
 | `cfg.min_gain_floor_far_active_db`、`cfg.min_gain_floor_dt_db`、`cfg.min_gain_split_floor_enabled` | `cfg.level`（`AecLevel`，0–3）；三個值由 level 查表帶出 |
 | `AEC_PRESET_MILD`／`_BALANCED`／`_AGGRESSIVE`／`_NO_FLOOR`、`AecPreset` | `AEC_LEVEL_*`、`AecLevel`（值相同：0、1、2、3）。名稱解析（字串轉 level）不在函式庫內；CLI 的 `--level` 只收 0–3 的數字，其他值以結束碼 2 拒絕 |
@@ -93,8 +93,8 @@ context API 的應用。只呼叫 `aec_process()`（`AecConfig.residual` 維持�
 | Audio_ALG 的 `mcab_*` 四聲道流程 | `AecConfig.n_mics = AEC_ARRAY_MICS`（4）的陣列實例：`aec_process_linear()` → `aec_get_array()` → 呼叫端的 beamformer → `aec_process_residual()`；見 `reference/integration.md` §8.8 |
 | 由 `include/` 取用內部標頭（`aec_post.h`、`pbfdkf.h` 等）裡的常數與型別 | `AEC_CNG_SEED`、`AEC_PSD_SCALE_F`／`AEC_PSD_SCALE_INV_F`、`AecStageTiming`、`aec_level_name()` 在 `aec.h`；`include/` 只剩 `aec.h`，其餘全部（`aec_internal.h`、`aec_balanced_config.h`、內部標頭）在 `include/internal/`；編譯 `src/*.c` 的 SDK Makefile 要加 `-I include/internal` |
 | `aec_debug_set_level()`、`aec_debug_set_log()`、`aec_wav` 的 `--debug-level`、`--debug-log`、`--no-shadow`、`--no-hpf`、`--delay-est-period` | 已刪除（前兩者只儲存、從不讀取；後三個對應的欄位已是內部值）。`aec_debug.h`（`aec_debug_set_trace()`、`aec_debug_set_frame()`、`AecDebugTraceRow`）與 `aec_wav --debug-trace` 一併刪除，改用 `aec_debug_status()` 與 `--debug` |
-| 合成視窗 `aec_synthesis_window()` 指向靜態表 | 指向實例自己的 pool（init／create 時建好）：借用它的 `AcIstft` 不得比 `Aec` 活得久（§6） |
-| 存檔的 `AecMemReq` 描述子（`AEC_LAYOUT_VERSION` 1 至 4） | `AEC_LAYOUT_VERSION` 5：舊描述子被 `aec_init_ex()` 拒絕；每次建置重新查詢（`aec_init()`／`aec_create()` 不比對描述子） |
+| 合成視窗 `aec_synthesis_window()` 指向靜態表 | 指向實例自己的 pool（init 時建好）：借用它的 `AcIstft` 不得比 `Aec` 活得久（§6） |
+| 存檔的 `AecMemReq` 描述子（`AEC_LAYOUT_VERSION` 1 至 4） | `AEC_LAYOUT_VERSION` 5：舊描述子被 `aec_init_ex()` 拒絕；每次建置重新查詢（`aec_init()` 不比對描述子） |
 | `AecResidualView.delay_changed`、`AecResidualView.delay_locked` | 已刪除：單聲道讀 `aec_get_linear()` 的 `delay_state`（`delay_changed` ＝ `== AEC_LINEAR_DELAY_CHANGED`，`delay_locked` ＝ `!= AEC_LINEAR_DELAY_UNLOCKED`），陣列讀 `aec_get_array()` 的 `delay.changed`／`delay.solid`（值與舊欄位逐 hop 相同）。`AecResidualView` 變小（LP64 144 → 136 B，ILP32 96 → 88 B）；以舊 `sizeof` 呼叫會被接受但讀到位移後的欄位，呼叫端必須重新編譯 |
 | `AecArrayView.n_channels`、`AecArrayView.hop_size` | 已刪除：通道數用 `aec_array_linear_aec_count()`、hop 長度用 `aec_hop_size()`。`AecArrayView` 變小，沒有版本巨集保護，用舊標頭編譯的呼叫端必須重新編譯（以較大的 `struct_size` 呼叫會被接受並讀到位移後的欄位） |
 
@@ -168,7 +168,7 @@ static void renderer_free(OutputRenderer* r) {
     memset(r, 0, sizeof *r);
 }
 
-/* Call once after aec_create()/aec_init(), before the first hop. */
+/* Call once after aec_init(), before the first hop. */
 static int renderer_init(OutputRenderer* r, const Aec* aec, int fft_size) {
     AcStftConfig sc;
     const float* win = NULL;
@@ -300,7 +300,7 @@ bad-relock 還原、warm transfer、soft 取得／realign、`aec_apply_external_
 逐位元相同，`AcIstft` 必須借用 `aec_synthesis_window()` 的表（§4.2 的 `renderer_init()` 已示範）：
 
 - 表長 `n` 必須等於你設給 `AcIstft` 的 `fft_size`（`AecConfig` 建立時的格點）；
-- 指標唯讀、歸 `Aec` 所有、在實例壽命內不變；`AcIstft` 只借用，**不可比 `Aec` 活得久**（先 free `AcIstft`，再 `aec_destroy`）；
+- 指標唯讀、歸 `Aec` 所有、在實例壽命內不變；`AcIstft` 只借用，**不可比 `Aec` 活得久**（先 free `AcIstft`，再 `aec_uninit`）；
 - 回傳 `-1`（NULL 引數）時輸出參數不被寫入。
 
 ## 7. 舒適噪音函式與種子
@@ -348,12 +348,21 @@ bad-relock 還原、warm transfer、soft 取得／realign、`aec_apply_external_
 ```c
 #include <stdio.h>
 
+/* One instance in its own caller pool. */
+static Aec* make_aec(const AecConfig* cfg, void** pool) {
+    size_t bytes = aec_get_mem_size(cfg);
+    if (bytes == 0 || posix_memalign(pool, 16, bytes) != 0) return NULL;
+    return aec_init(*pool, bytes, cfg);
+}
+
 /* Returns 0: bit-identical and the stimulus exercised the guard and a reset; 1: output differs;
  * 2: identical but the stimulus never fired the guard or never moved the serial (the test proved nothing). */
 static int guard_acceptance(const float* mic, const float* ref, int n_hops, int sample_rate, int fft_size) {
     AecConfig cfg;
     Aec* full = NULL;
     Aec* split = NULL;
+    void* pool_full = NULL;
+    void* pool_split = NULL;
     OutputRenderer r;
     float *out_full = NULL, *out_split = NULL;
     int hop, h, rc = 0;
@@ -363,7 +372,7 @@ static int guard_acceptance(const float* mic, const float* ref, int n_hops, int 
     aec_config_from_level(&cfg, AEC_LEVEL_BALANCED, sample_rate);   /* use the level your product ships */
     cfg.fft_size = fft_size;
     cfg.residual = AEC_RESIDUAL_FULL;                               /* both instances: same config */
-    if ((full = aec_create(&cfg)) == NULL || (split = aec_create(&cfg)) == NULL) return 1;
+    if ((full = make_aec(&cfg, &pool_full)) == NULL || (split = make_aec(&cfg, &pool_split)) == NULL) return 1;
     hop = aec_hop_size(full);
     out_full = (float*)calloc((size_t)hop, sizeof(float));
     out_split = (float*)calloc((size_t)hop, sizeof(float));
@@ -400,7 +409,8 @@ static int guard_acceptance(const float* mic, const float* ref, int n_hops, int 
     if (rc == 0 && (guard_hops == 0 || serial_moves == 0)) rc = 2;
 
     renderer_free(&r);                 /* the AcIstft borrows the Aec's window: free it first */
-    aec_destroy(split); aec_destroy(full);
+    aec_uninit(split); aec_uninit(full);
+    free(pool_split); free(pool_full);
     free(out_full); free(out_split);
     return rc;
 }
@@ -425,7 +435,7 @@ static int guard_acceptance(const float* mic, const float* ref, int n_hops, int 
 ## 10. 清單
 
 - [ ] 設定改為 `AecConfig.residual`，進入點與檢視改為 §3.1 的新名；程式裡沒有任何已移除的舊名。
-- [ ] §3.3 的建立與設定舊名也已清除：`Aec` 只以指標持有、heap 實例只 `aec_destroy()` 一次（沒有再 `free`）、強度只用 `level`。
+- [ ] §3.3 的建立與設定舊名也已清除：`Aec` 只以指標持有、pool 實例以 `aec_uninit()` 結束後才 `free` 記憶池、強度只用 `level`。
 - [ ] 渲染後級頻譜的檔案加了 §2 的 `#if`／`#error`（版本 2）。
 - [ ] 渲染用 `rv.base_spec`（或 `aec_apply_gain()`）；分析仍用 `error_spec`。
 - [ ] 每個要渲染的 `Aec` 都有 serial 比對，且順序在 CNG 抽樣與 `ac_istft_push` 之前；沒有因此呼叫 `aec_reset()`。

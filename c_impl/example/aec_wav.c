@@ -47,7 +47,7 @@ static const char* delay_mode_name(AecDelayMode m) {
 }
 
 /* Config rejection is reported the same way wherever it happens (aec_get_mem_breakdown() under
- * --print-mem-size, aec_create() otherwise): prints every delay field as resolved plus the legality
+ * --print-mem-size, aec_init() otherwise): prints every delay field as resolved plus the legality
  * table. */
 static void print_config_rejected(const char* who, int sr,
                                   const AecConfig* cfg) {
@@ -78,7 +78,7 @@ int main(int argc, char* argv[]) {
     int no_res = 0;
     int debug_status = 0;
     int fft_size = 0;
-    /* Delay-mode overrides use a separate "given" flag, and are handed to aec_create() unvalidated
+    /* Delay-mode overrides use a separate "given" flag, and are handed to aec_init() unvalidated
      * so aec_resolve() is the single authority; illegal values fail the run instead of
      * being clamped. */
     AecDelayMode delay_mode = AEC_DELAY_MATCHED;  int have_delay_mode = 0;
@@ -154,7 +154,7 @@ int main(int argc, char* argv[]) {
 
     AecConfig cfg;
     aec_config_from_level(&cfg, level, sr);
-    /* Grid resolution happens here: the fft_size handed to aec_create() is always concrete (the
+    /* Grid resolution happens here: the fft_size handed to aec_init() is always concrete (the
      * rate's default unless --fft-size is given), since the core refuses fft_size == 0. */
     if (fft_size > 0) cfg.fft_size = fft_size;
     if (aec_resolve_signal_grid(sr, cfg.fft_size, NULL) != AEC_OK) {
@@ -191,9 +191,13 @@ int main(int argc, char* argv[]) {
         return 0;
     }
 
-    Aec* aec = aec_create(&cfg);
+    size_t pool_bytes = aec_get_mem_size(&cfg);
+    void* pool = NULL;
+    if (pool_bytes && posix_memalign(&pool, 16, pool_bytes) != 0) pool = NULL;
+    Aec* aec = pool ? aec_init(pool, pool_bytes, &cfg) : NULL;
     if (!aec) {
-        print_config_rejected("aec_create", sr, &cfg);
+        print_config_rejected(pool_bytes ? "aec_init" : "aec_get_mem_size", sr, &cfg);
+        free(pool);
         wav_close_read(mr); wav_close_read(rr);
         return 4;
     }
@@ -202,7 +206,7 @@ int main(int argc, char* argv[]) {
     /* Default to float32 output; AEC_OUT_FLOAT=0 selects 16-bit PCM. */
     if (!getenv("AEC_OUT_FLOAT")) setenv("AEC_OUT_FLOAT", "1", 1);
     WavWriter* ww = wav_open_write(out_path, sr, 1);
-    if (!ww) { fprintf(stderr, "ERROR: cannot write output\n"); return 3; }
+    if (!ww) { fprintf(stderr, "ERROR: cannot write output\n"); aec_uninit(aec); free(pool); return 3; }
 
     float* mic = (float*)malloc((size_t)hop * sizeof(float));
     float* ref = (float*)malloc((size_t)hop * sizeof(float));
@@ -271,6 +275,7 @@ int main(int argc, char* argv[]) {
     free(mic); free(ref); free(out);
     wav_close_write(ww);
     wav_close_read(mr); wav_close_read(rr);
-    aec_destroy(aec);
+    aec_uninit(aec);
+    free(pool);
     return status;
 }

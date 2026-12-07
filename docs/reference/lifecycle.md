@@ -2,29 +2,11 @@
 
 ## 4. 生命週期
 
-兩條路徑二選一。輸出**逐位元相同**（同一 BACKEND 下；`make test-static-aec` 驗證）。
+一個建置只有一組生命週期函式。預設建置（客戶拿到的標頭與函式庫）是 `aec_get_mem_size` → `aec_init` → 處理 → `aec_uninit`，實例放在呼叫端配置的記憶池裡。`make HEAP_API=1` 的建置改宣告 heap 一組 `aec_create`／`aec_destroy`，標頭不含 `aec_get_mem_size`／`aec_init`／`aec_uninit`；預設標頭與函式庫沒有 `aec_create`／`aec_destroy`。兩組不可混用（對 `aec_init` 的實例呼叫 `aec_destroy`，或對 `aec_create` 的實例呼叫 `aec_uninit`，都是呼叫端錯誤）。兩組的輸出**逐位元相同**（同一 BACKEND 下；`make test-static-aec` 驗證）。
 
-### A. Heap 路徑（`aec_create`）
+### A. 呼叫端自備記憶池（`aec_get_mem_size` + `aec_init` + `aec_uninit`）
 
-```c
-AecConfig cfg;
-Aec *aec;                                   /* 不透明型別：只能持有指標 */
-
-aec_config_from_level(&cfg, AEC_LEVEL_BALANCED, 16000);
-aec = aec_create(&cfg);
-if (!aec) { /* 設定無效或記憶體不足 */ }
-
-/* ... 每個 hop 呼叫 aec_process(aec, mic, ref, out) ... */
-
-aec_destroy(aec);                           /* 必須剛好一次，釋放那一塊記憶體；之後指標失效，不可再 free */
-```
-
-`aec_create()` 內部只做**一次** 16-byte 對齊、`aec_get_mem_size(&cfg)` 位元組的 heap 配置（`Aec` 本體與所有子模組在同一塊，ARM32／ARM64 相同）。之後 `aec_process()` 與
-`aec_reset()` 都不會再配置記憶體、不會做 I/O。
-
-### B. 呼叫端自備記憶池（`aec_get_mem_size` + `aec_init`）
-
-沒有 heap 的嵌入式目標用這條。整個實例（含 `Aec` 結構本身）都放進呼叫端的記憶池：
+整個實例（含 `Aec` 結構本身）都放進呼叫端的記憶池，ARM32／ARM64 相同：
 
 ```c
 AecConfig cfg;
@@ -41,20 +23,31 @@ if (!aec) { /* pool 太小、未對齊 16 bytes，或設定無效 */ }
 
 /* ... aec_process(aec, mic, ref, out) — aec 已經是指標，不需要 & ... */
 
-aec_destroy(aec);                           /* 記憶池實例：不釋放記憶體（只把 handle 標成已銷毀），可省略 */
-free(pool);                                 /* 記憶池由呼叫端自行回收 */
+aec_uninit(aec);                            /* 清零 init 用過的位元組；NULL 安全，重複呼叫無作用 */
+free(pool);                                 /* 記憶池由呼叫端釋放或重用 */
 ```
 
 重點：
 
 - **記憶池基底位址必須 16-byte 對齊**，否則 `aec_init()` 回傳 `NULL`。
-- **合成視窗跟著實例**：`aec_synthesis_window()` 回傳的表在實例自己的記憶池裡（init／create 時建好，不用 libm），
-  借用它的 `AcIstft`（`sc.window = w`）必須先於 `Aec` 釋放；`aec_create()` 的實例在 `aec_destroy()` 時整塊釋放，表也隨之失效。
+- **合成視窗跟著實例**：`aec_synthesis_window()` 回傳的表在實例自己的記憶池裡（init 時建好，不用 libm），
+  借用它的 `AcIstft`（`sc.window = w`）必須先於 `aec_uninit()` 與記憶池的釋放；之後表隨之失效。
 - 每個實例的記憶池另含 `fft_size` 個 float 的合成視窗與解碼後的 ENR／SU 門檻表（run-length 編碼存在 flash，解碼進池），
   這兩塊已含在 `aec_get_mem_size()` 與下面的表裡；flash 端只剩半張窗表與 run-length 碼。
 - `mem_size` 小於 `aec_get_mem_size()` 一個 byte 就會被拒絕。
-- 這條路徑**完全不呼叫 malloc**。`aec_destroy()` 對記憶池實例不釋放任何記憶體（只把 handle 標成已銷毀），
-  重複呼叫安全，也可以直接省略後回收整個 pool。
+- 這條路徑**完全不呼叫 malloc**（配置由呼叫端負責）。`aec_uninit()` 結束實例：把 `aec_get_mem_size()` 位元組清零，之後記憶池可由呼叫端釋放或重用；
+  陣列實例（`n_mics = 4`）一次呼叫就連同記憶池內的四條 lane、共用 delay 估計器與 FFT 一起結束。
+
+### B. Heap 一組（僅 `HEAP_API=1` 的建置：`aec_create` + `aec_destroy`）
+
+```c
+Aec *aec = aec_create(&cfg);                /* NULL = 設定無效或記憶體不足 */
+/* ... aec_process(aec, mic, ref, out) ... */
+aec_destroy(aec);                           /* 必須剛好一次，釋放那一塊記憶體；之後指標失效，不可再 free */
+```
+
+`aec_create()` 內部只做**一次** 16-byte 對齊的 heap 配置（大小與 pool 路徑的 `aec_get_mem_size()` 相同，實例與所有子模組在同一塊）。之後 `aec_process()` 與
+`aec_reset()` 都不會再配置記憶體、不會做 I/O。`aec_destroy(NULL)` 安全。
 
 ### C. 記憶池描述子與陣列實例（`aec_get_mem_requirements` + `aec_init_ex`）
 
@@ -84,7 +77,7 @@ Aec *aec = aec_init_ex(pool, (size_t)req.bytes, &cfg, &req);
 if (!aec) { /* 記憶池太小／未對齊，或描述子與目前建置不符 */ }
 ```
 
-收尾與單聲道相同（`aec_destroy(aec)`，記憶池由呼叫端回收；heap 路徑用 `aec_create()` 並剛好 `aec_destroy()` 一次，不可再 `free`）。
+收尾與單聲道相同：`aec_uninit(aec)` 後由呼叫端釋放記憶池（`HEAP_API=1` 的建置用 `aec_create()` 並剛好 `aec_destroy()` 一次）。
 
 ### 記憶池大小（實測，balanced level，其餘為預設值）
 
@@ -226,7 +219,7 @@ lane 約占 `FULL` 陣列池的 73%／76%／77%。
 ### `aec_reset`
 
 ```c
-aec_reset(aec);                 /* aec 是 Aec*；NULL 與已銷毀的 handle 為 no-op */
+aec_reset(aec);                 /* aec 是 Aec*；NULL 與已結束的 handle 為 no-op */
 ```
 
 清掉所有執行期狀態（延遲估計、filter、double-talk、收斂狀態），但**保留設定與記憶體
@@ -243,7 +236,7 @@ aec_reset(aec);                 /* aec 是 Aec*；NULL 與已銷毀的 handle �
 ### 什麼不能改
 
 `sample_rate`、`fft_size`、`delay_mode`、`delay_num_filters`、`fixed_delay_samples` 決定記憶體佈局，**建立後不可更改**
-（濾波器長度與分割數由取樣率與格點派生）。要換設定必須 destroy 後重新 create（記憶池路徑則是重新 `aec_init`）。
+（濾波器長度與分割數由取樣率與格點派生）。要換設定必須 `aec_uninit` 後重新查 `aec_get_mem_size()` 並 `aec_init`（`HEAP_API=1` 的建置則是 `aec_destroy` 後重新 `aec_create`）。
 陣列實例另外還有 `n_mics`、`capture_proxy_channel`，以及 `residual`（陣列的池大小隨它改變）；
 `delay_backward_quarantine_*` 在建立時換算成 hop 數，同樣不可在執行期更改。
 `level` 可用 `aec_set_level()` 在執行期改變。`Aec` 是不透明型別，沒有可直接改的設定副本。
@@ -256,22 +249,21 @@ aec_reset(aec);                 /* aec 是 Aec*；NULL 與已銷毀的 handle �
 
 | 函式 | 成功 | 失敗 | 傳入 `NULL` handle |
 |---|---|---|---|
-| `aec_create` | 回傳 `Aec*` | 回傳 **`NULL`**（設定無效、記憶體不足） | 設定為 `NULL` 回 `NULL`（安全） |
 | `aec_get_mem_size` | 回傳位元組數（> 0） | 回傳 **`0`** | 回傳 `0`（安全） |
 | `aec_init` | 回傳 `Aec*` | 回傳 **`NULL`**（設定無效、pool 太小、基底未 16-byte 對齊） | 回傳 `NULL`（安全） |
-| `aec_destroy` | — | 不會失敗。`aec_create` 的實例：釋放整塊記憶體，指標隨即失效（不可再用、不可再 destroy、不可 free）；`aec_init` 的實例：不釋放任何東西，可重複呼叫 | 直接返回（安全）。`aec_init` 實例 destroy 之後被標成已銷毀：所有入口回 `AEC_ERR_ARG`／`-1`／`0`／NULL／清零的結構，直到再次 `aec_init`（`aec_hop_size` 讀 `0`）。pool 記憶體本身已被釋放或改寫則屬未定義 |
-| `aec_reset` | — | 不會失敗 | 直接返回（安全）；已銷毀的 handle 也是 no-op |
+| `aec_uninit` | — | 不會失敗。清零 `aec_init` 用過的位元組；陣列實例一次呼叫連同記憶池內的 lane、共用 delay 估計器與 FFT 一起結束；重複呼叫無作用 | 直接返回（安全）。結束後的 handle：所有入口回 `AEC_ERR_ARG`／`-1`／`0`／NULL／清零的結構，直到再次 `aec_init`（`aec_hop_size` 讀 `0`）。記憶池已被釋放或改寫後再使用則屬未定義 |
+| `aec_reset` | — | 不會失敗 | 直接返回（安全）；結束後的 handle 也是 no-op |
 | `aec_process`、`aec_process_linear`、`aec_process_residual` | 回傳 `AEC_OK`（0） | 負值 `AecStatus`：`AEC_ERR_ARG`（NULL 或引數不合法、輸入含非有限值）、`AEC_ERR_MODE`（`residual` 不夠）、`AEC_ERR_SEQUENCE`（呼叫順序不對），這三種實例保持原狀、不寫任何輸出；**`AEC_ERR_DSP`**（有限輸入使該 hop 的輸出或功率追蹤值溢位）：實例已像 `aec_reset()` 一樣重設，`aec_process` 的 `out` 寫成零，線性檢視讀到零（見下方第 1 點） | 回傳 `AEC_ERR_ARG`（安全） |
 | `aec_process_linear_shared_far_from`（`aec_internal.h`） | 同上 | 同上（含 `AEC_ERR_DSP`；owner 不被重設）；無效 owner 退回本地計算；對陣列實例回 `AEC_ERR_MODE` | 回傳 `AEC_ERR_ARG`（安全） |
 | 陣列實例（`n_mics = 4`）的 `aec_process`、`aec_process_linear`、`aec_process_residual` | 回傳 `AEC_OK` | `aec_process`：`AEC_ERR_MODE`（陣列用 `aec_process_linear` + `aec_process_residual`）；`aec_process_residual`：`residual = STATE` 回 `AEC_ERR_MODE`，`FULL` 的同 hop 第二次回 `AEC_ERR_SEQUENCE`；輸入含非有限值回 `AEC_ERR_ARG`；`aec_process_residual` 的權重（NULL、非有限、全零）或 `beamformed_error`（含非有限值）不合法也回 `AEC_ERR_ARG`，實例完全不動、該 hop 保持開啟；`aec_process_linear` 在某條 lane 的結果不是有限值時、`aec_process_residual` 在融合拒絕（例如有限的極大權重使投影溢位）時回 **`AEC_ERR_DSP`** | 回傳 `AEC_ERR_ARG`（安全） |
 | `aec_init_ex`、`aec_get_mem_requirements` | `aec_init_ex` 回傳 `Aec*`；`aec_get_mem_requirements` 回傳 `0` 並填入 `AecMemReq` | `aec_init_ex`：`NULL`（同 `aec_init`，另加描述子與目前建置不符）；`aec_get_mem_requirements`：`-1` 並把 `req` 清零 | 回傳 `NULL`／`-1`（安全） |
 | `aec_get_array` | 回傳 `AEC_OK`，填入 `AecArrayView` | `AEC_ERR_ARG`（`struct_size` 太小或 `a` 為 NULL）；`AEC_ERR_SEQUENCE`（陣列：尚無 `aec_process_linear()`；單聲道：後級尚未跑） | 回傳 `AEC_ERR_ARG`（安全） |
 | `aec_apply_external_realign` | `1`（warm）／`0`（filter 重置） | `-1`：NULL、`delay_mode` 不是 `EXTERNAL_ALIGNED`，或對象是陣列實例（它自己對四條 lane 做 realign） | 回傳 `-1`（安全） |
-| `aec_hop_size` | 回傳 hop sample 數 | — | 回傳 `0`（安全；已銷毀的 handle 也是 `0`） |
-| `aec_far_fft_real_compute_count` | 回傳累計次數 | — | 回傳 `0`（安全；已銷毀的 handle 也是 `0`） |
+| `aec_hop_size` | 回傳 hop sample 數 | — | 回傳 `0`（安全；結束後的 handle 也是 `0`） |
+| `aec_far_fft_real_compute_count` | 回傳累計次數 | — | 回傳 `0`（安全；結束後的 handle 也是 `0`） |
 | `aec_get_residual`、`aec_get_linear` | 回傳 `AEC_OK`，填入結構 | `AEC_ERR_ARG`（`struct_size` 太小：結構完全不被寫入）；`aec_get_residual` 另有 `AEC_ERR_MODE`（`residual` 為 `OFF`）、`AEC_ERR_SEQUENCE`（後級尚未跑） | 回傳 `AEC_ERR_ARG`，結構除 `struct_size` 外清零 |
 | `aec_apply_gain`、`aec_apply_cng` | 回傳 `AEC_OK` | `AEC_ERR_MODE`（`residual` 不是 `FULL`）、`AEC_ERR_SEQUENCE`（該 hop 尚未處理完）、`AEC_ERR_ARG` | 回傳 `AEC_ERR_ARG`（安全） |
-| `aec_debug_status` | 回傳 `void`，填入結構 | — | 把 `*out` 清零（`out` 為 `NULL` 則直接返回；已銷毀的 handle 同樣清零） |
+| `aec_debug_status` | 回傳 `void`，填入結構 | — | 把 `*out` 清零（`out` 為 `NULL` 則直接返回；結束後的 handle 同樣清零） |
 | `aec_get_last_timing` | 無 | 把 `*out` 清零 | `a` 為 `NULL` 清零 `out`；`out` 為 `NULL` 直接返回（安全） |
 | `aec_get_mem_breakdown` | 回傳 `AEC_OK`（0）並填入結構 | 回傳 `AEC_ERR_ARG`（`cfg` 無效）並把 `*out` 清零 | `cfg` 為 `NULL` 回 `AEC_ERR_ARG`；`out` 為 `NULL` 回 `AEC_ERR_ARG`（安全） |
 | `aec_resolve_signal_grid` | 回傳 `AEC_OK`（0）並填入 `AecSignalGrid`（`out` 可為 `NULL`，只做檢查） | 回傳 `AEC_ERR_ARG`（沒有這組 `(sample_rate, fft_size)`，含 `fft_size = 0`），`*out` 不被寫入 | 不適用（傳入 int） |
@@ -294,15 +286,15 @@ aec_reset(aec);                 /* aec 是 Aec*；NULL 與已銷毀的 handle �
    之後等於從下一個 hop 起的新實例。融合在權重檢查之後拒絕（有限的極大權重使投影溢位）同樣是 `AEC_ERR_DSP`。
    陣列的 `aec_process_linear()` 因輸入含非有限值回 `AEC_ERR_ARG` 時，實例完全不動，上一個 hop 的檢視仍可讀。
    `aec_get_mem_breakdown`、`aec_resolve_signal_grid` 也回 `AecStatus`（0 = 成功），不再是 `1` = 成功。
-   設定問題在建立階段（`aec_create` / `aec_init`）擋掉；之後 pointer 有效、長度正確、串流同步仍是呼叫端的責任
+   設定問題在建立階段（`aec_init`）擋掉；之後 pointer 有效、長度正確、串流同步仍是呼叫端的責任
    （`mic`／`ref` 的長度函式庫無從檢查）。
    線性輸出隨 `AecConfig.residual` 而不同：`OFF` 使用較簡單的步長規則，`STATE`／`ESTIMATE`／`FULL` 共用同一條線性路徑，所以要拿線性部分與完整鏈比對時，只能在 `STATE` 以上比。
-2. **`aec_debug_status` 在 handle 為 `NULL`（或已銷毀）時把你傳入的結構清零。** 檢視函式（`aec_get_residual`、
+2. **`aec_debug_status` 在 handle 為 `NULL`（或已結束）時把你傳入的結構清零。** 檢視函式（`aec_get_residual`、
    `aec_get_linear`）則回傳 `AEC_ERR_ARG`，並把結構除 `struct_size` 外清零。
 3. **`aec_get_mem_size` 用 `0` 代表失敗**，不是回傳負值。務必檢查 `== 0`
    再拿去配置記憶體。
 
-設定驗證在 `aec_create` / `aec_init` / `aec_get_mem_size` 三者內部都會先執行，
+設定驗證在 `aec_init` / `aec_get_mem_size` 內部都會先執行，
 任一欄位超出 [§6](configuration.md#6-aecconfig-完整參考) 的允許範圍就整組拒絕。
 
 ---

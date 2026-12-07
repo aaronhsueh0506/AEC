@@ -1,4 +1,5 @@
-/* Force the allocator alignment that ILP32 malloc is allowed to provide. */
+/* Force the allocator alignment that ILP32 malloc is allowed to provide (aec_create(), HEAP_API=1). */
+#define AUDIO_LIB_BUILD   /* test: both lifecycle sets are declared in a HEAP_API=1 build */
 #include "aec.h"
 #include "aec_white_box.h"
 #include <errno.h>
@@ -7,6 +8,14 @@
 #include <stdlib.h>
 #include <string.h>
 
+#ifndef AUDIO_HEAP_API
+#include "../src/aec.c"   /* the link leaves out aec.o */
+
+int main(void) {
+    printf("test_heap_alignment: skipped (no create/destroy without HEAP_API=1)\n");
+    return 0;
+}
+#else
 static void *alloc_base, *alloc_payload;
 static size_t requested_alignment;
 static int fail_alloc, allocations, releases;
@@ -94,3 +103,4 @@ int main(void) {
            allocations, releases, failures);
     return failures ? 1 : 0;
 }
+#endif

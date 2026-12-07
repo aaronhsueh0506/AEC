@@ -14,6 +14,7 @@
  * (array_derive_lane()). A lane is built by aec_lane_init() (aec_array_internal.h): it borrows the array's one FFT handle and
  * omits the buffers that contract never runs. */
 
+#define AUDIO_LIB_BUILD   /* library source: the caller-owned lifecycle is declared in either build */
 #include <stdlib.h>
 #include <string.h>
 #include <stdint.h>
@@ -378,17 +379,6 @@ Aec* aec_array_impl_init(void* mem, size_t mem_size, const AecResolved* rs) {
     }
     a->ready = 1;
     return a;
-}
-
-void aec_array_impl_destroy(Aec* a) {
-    AecArray* p = a->array;
-    void* heap;
-    int ch;
-    for (ch = 0; ch < AEC_ARRAY_MICS; ++ch) aec_destroy(p->lanes[ch]);
-    fft_destroy(p->fft);
-    heap = a->is_static ? NULL : a->heap_arena;
-    a->ready = 0;
-    if (heap) free(heap);       /* aec_create(): the block that holds *a, the control block and the lanes */
 }
 
 /* ---- shared alignment ----------------------------------------------------------------------------------------------- */

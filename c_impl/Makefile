@@ -58,12 +58,20 @@ else
 SIMD_CFLAGS :=
 endif
 
+# HEAP_API=1: the create/destroy lifecycle instead of get_mem_size/init/uninit (audiolib fft_wrapper.h); forwarded to
+# audiolib, whose headers aec.h includes.
+HEAP_API ?= 0
+ifneq ($(filter-out 0 1,$(HEAP_API))$(filter-out 1,$(words $(HEAP_API))),)
+$(error HEAP_API must be exactly 0 or 1, got '$(HEAP_API)')
+endif
+HEAP_API_CFLAGS := $(if $(filter 1,$(HEAP_API)),-DAUDIO_HEAP_API)
+
 CFLAGS  = -Wall -Wextra -O2 -std=gnu99
 CFLAGS += -I./include -I./include/internal -I./example
 # include/ holds the public header (aec.h); include/internal/ holds every other header, for the library, the CLI and the tests. The
 # public-header checks see include/ alone.
 CFLAGS += $(EXTRA_CFLAGS)
-CFLAGS += $(SIMD_CFLAGS)
+CFLAGS += $(SIMD_CFLAGS) $(HEAP_API_CFLAGS)
 CFLAGS += $(PROFILE_CFLAGS)
 LDFLAGS = -lm
 LDFLAGS += $(EXTRA_LDFLAGS)
@@ -125,8 +133,8 @@ endif
 # NR's do), and the `audit-no-stdio` target verifies the NO_STDIO=1 archive and a linked executable against the stdio symbols.
 
 # AEC_NO_ARRAY=1 builds the single-channel library: -DAEC_NO_ARRAY, no src/aec_array.c and no src/aec_res.c (the four-microphone
-# array instance and its gain stage), and AecConfig.n_mics other than 1 is rejected by aec_resolve() / aec_init() /
-# aec_create(). aec_get_array(), the aec_array_*() diagnostics and the lane entry points are then not defined. The array-only test
+# array instance and its gain stage), and AecConfig.n_mics other than 1 is rejected by aec_resolve() / aec_init()
+# (and aec_create() in a HEAP_API=1 build). aec_get_array(), the aec_array_*() diagnostics and the lane entry points are then not defined. The array-only test
 # targets (test-aec-array, test-aec-array-2, test-aec-array-flow, test-aec-res) are skipped with a message. Set before CFG_SIG is
 # computed so it keys its own obj/bin directory.
 AEC_NO_ARRAY ?= 0
@@ -214,7 +222,7 @@ CFLAGS    += $(FP_POLICY)
 #   changed. The producer's config identity also enters this repo's CFG_SIG.
 # `lib`, `selftest`, `clean` and the print-*/help goals never need audiolib: their rules are further down, outside the dispatch.
 # Under `make -n` the dispatch recipe still runs its sub-makes (it mentions $(MAKE)); they inherit -n, so no file is created.
-COMMON_FWD = BACKEND=$(BACKEND) SIMD=$(SIMD) WERROR=$(WERROR) CC='$(CC)' CXX='$(CXX)' EXTRA_CFLAGS='$(EXTRA_CFLAGS)' NO_STDIO=$(NO_STDIO) TOOLCHAIN_CHECK=$(TOOLCHAIN_CHECK)
+COMMON_FWD = BACKEND=$(BACKEND) SIMD=$(SIMD) HEAP_API=$(HEAP_API) WERROR=$(WERROR) CC='$(CC)' CXX='$(CXX)' EXTRA_CFLAGS='$(EXTRA_CFLAGS)' NO_STDIO=$(NO_STDIO) TOOLCHAIN_CHECK=$(TOOLCHAIN_CHECK)
 
 # Goals dispatched through the two-phase audiolib resolution below; the phase-2 .PHONY list names the same goals.
 AEC_COMMON_GOALS := \
@@ -256,7 +264,7 @@ endif
 # Define it after CFLAGS/LDFLAGS are complete and before the first rule that uses $(OBJ_DIR)/$(BIN_DIR): Make expands
 # prerequisite lists at parse time, so an earlier use would see an empty CFG_SIG.
 override CC_TARGET_SIG := $(shell sh $(COMMON_DIR)/scripts/target_abi_signature.sh $(CC) $(CPPFLAGS) $(CFLAGS))
-CFG_SIG_PAYLOAD := CC_TARGET_SIG=$(CC_TARGET_SIG) CC=$(CC) CXX=$(CXX) AR=$(AR) RANLIB=$(RANLIB) LINK=$(LINK) CFLAGS=$(CFLAGS) CXXFLAGS=$(CXXFLAGS) CPPFLAGS=$(CPPFLAGS) LDFLAGS=$(LDFLAGS) EXTRA_CFLAGS=$(EXTRA_CFLAGS) EXTRA_LDFLAGS=$(EXTRA_LDFLAGS) BACKEND=$(BACKEND) SIMD=$(SIMD) PROFILE=$(PROFILE) WERROR=$(WERROR) AEC_TESTING=$(AEC_TESTING) NO_STDIO=$(NO_STDIO) AEC_NO_ARRAY=$(AEC_NO_ARRAY) DEBUG=$(DEBUG) TOOLCHAIN_CHECK=$(TOOLCHAIN_CHECK) COMMON_PRODUCER_SIG=$(COMMON_PRODUCER_SIG) SRCS=$(sort $(SRCS))
+CFG_SIG_PAYLOAD := CC_TARGET_SIG=$(CC_TARGET_SIG) CC=$(CC) CXX=$(CXX) AR=$(AR) RANLIB=$(RANLIB) LINK=$(LINK) CFLAGS=$(CFLAGS) CXXFLAGS=$(CXXFLAGS) CPPFLAGS=$(CPPFLAGS) LDFLAGS=$(LDFLAGS) EXTRA_CFLAGS=$(EXTRA_CFLAGS) EXTRA_LDFLAGS=$(EXTRA_LDFLAGS) BACKEND=$(BACKEND) SIMD=$(SIMD) HEAP_API=$(HEAP_API) PROFILE=$(PROFILE) WERROR=$(WERROR) AEC_TESTING=$(AEC_TESTING) NO_STDIO=$(NO_STDIO) AEC_NO_ARRAY=$(AEC_NO_ARRAY) DEBUG=$(DEBUG) TOOLCHAIN_CHECK=$(TOOLCHAIN_CHECK) COMMON_PRODUCER_SIG=$(COMMON_PRODUCER_SIG) SRCS=$(sort $(SRCS))
 CFG_SIG := $(shell printf '%s' "$(CFG_SIG_PAYLOAD)" | cksum | cut -d' ' -f1)
 
 # OBJ_ROOT / BIN_ROOT place the keyed trees (default obj/ and bin/ here). Placement only, so not in CFG_SIG; the isolation
@@ -424,7 +432,7 @@ TEST_HAL_TARGET = $(BIN_DIR)/test_heap_alignment
 TEST_HAL_OBJ = $(OBJ_DIR)/test_heap_alignment.o
 
 # Shared FftHandle: main filter, shadow filter and the post-filter block borrow the same handle (pointer identity) on the
-# aec_create and aec_init paths, across a process() hop and aec_reset().
+# aec_init path (and aec_create in a HEAP_API=1 build), across a process() hop and aec_reset().
 TEST_SFH_SRCS   = $(TEST_DIR)/test_shared_fft_handle.c
 TEST_SFH_OBJS   = $(patsubst $(TEST_DIR)/%.c,$(OBJ_DIR)/%.o,$(TEST_SFH_SRCS))
 TEST_SFH_TARGET = $(BIN_DIR)/test_shared_fft_handle
@@ -707,7 +715,13 @@ $(TEST_NT_TARGET): $(TEST_NT_OBJ) $(OBJ_DIR)/aec_scale.o | _cfg_guard
 # =============================================================================
 ifneq ($(COMMON_LIB),)
 .PHONY: FORCE _run-rate-structural $(AEC_COMMON_GOALS)
+# The example uses get_mem_size / init / uninit, so a HEAP_API=1 build makes the library only.
+ifeq ($(HEAP_API),1)
+all: $(LIB_TARGET)
+	@echo "HEAP_API=1: example/aec_wav.c is a get_mem_size/init/uninit program, not built"
+else
 all: $(TARGET)
+endif
 bench: $(BENCH_TARGET)
 
 # Builds AND runs (unlike `bench`, which only builds). Run from c_impl/: the delay_aec section reads a checked-in fixture
@@ -829,7 +843,8 @@ test-spectral-reuse: $(TEST_SRU_TARGET)
 test-heap-alignment: $(TEST_HAL_TARGET)
 	"$(abspath $(TEST_HAL_TARGET))"
 
-# Builds AND runs: create/process/reset/destroy cycles, and the refusals of a destroyed handle.
+# Builds AND runs: init/process/reset/uninit cycles (create/destroy in a HEAP_API=1 build), and the refusals of an
+# ended handle.
 test-lifecycle: $(TEST_LIF_TARGET)
 	"$(abspath $(TEST_LIF_TARGET))"
 
@@ -905,6 +920,10 @@ TEST_SIMD_INDEP = test-heap-alignment test-lifecycle test-memory-layout test-han
 TEST_BUILD_GATES = test-no-testing-symbols audit-no-stdio
 CLEAN_ENV       = env -u MAKEFLAGS -u MFLAGS -u MAKELEVEL
 
+ifeq ($(HEAP_API),1)
+# `make test` / `make test-full` include this pass; a HEAP_API=1 build has no aec_wav for the other suites.
+test test-full: test-heap-api
+else
 test: TIER_FULL =
 test-full: TIER_FULL = 1
 test test-full:
@@ -914,7 +933,9 @@ test test-full:
 	 for t in $(TEST_BUILD_GATES); do run $(MAKE) --no-print-directory $$t COMMON_LIB=; done; \
 	 $(if $(or $(filter 1,$(SIMD)),$(TIER_FULL)),\
 	  for t in $(TEST_SIMD_INDEP); do run $(MAKE) --no-print-directory $$t; done; \
-	  run $(MAKE) --no-print-directory audit-profile COMMON_LIB=;,\
+	  run $(MAKE) --no-print-directory audit-profile COMMON_LIB=; \
+	  run $(MAKE) --no-print-directory audit-lifecycle-sets COMMON_LIB=; \
+	  run $(MAKE) --no-print-directory test-heap-api COMMON_LIB=; \
 	  echo "== SIMD-independent targets skipped under SIMD=0: the SIMD=1 run covers them";) \
 	 $(if $(filter 1,$(SIMD)),\
 	  run $(MAKE) --no-print-directory test-python COMMON_LIB=; \
@@ -928,12 +949,13 @@ test test-full:
 	  echo "== pytest and the pyc and sanitizer suites skipped under SIMD=0: the SIMD=1 run covers them";) \
 	 if [ -n "$$fails" ]; then printf '$@ SIMD=$(SIMD): FAILED:%b\n' "$$fails" >&2; exit 1; fi; \
 	 echo "$@ SIMD=$(SIMD): ALL PASS"
+endif
 
 FORCE:
 
 $(COMMON_LIB): FORCE
 	+$(MAKE) -C $(COMMON_DIR) $(COMMON_FWD) lib
-	@test -f '$@' || { echo "ERROR: audiolib did not produce $@ (query/build divergence -- supported forwarded controls are BACKEND/SIMD/WERROR/CC/CXX/EXTRA_CFLAGS/NO_STDIO/TOOLCHAIN_CHECK)"; exit 1; }
+	@test -f '$@' || { echo "ERROR: audiolib did not produce $@ (query/build divergence -- supported forwarded controls are BACKEND/SIMD/HEAP_API/WERROR/CC/CXX/EXTRA_CFLAGS/NO_STDIO/TOOLCHAIN_CHECK)"; exit 1; }
 
 # $(LINK), not $(CC): the C++ driver supplies the C++ runtime the NE10
 # archive's one C++ TU needs. Same pattern as NR's/pipelines' link recipes.
@@ -1083,6 +1105,24 @@ else
 endif
 	@echo "test_zero_heap_aec [$(BACKEND)] -> $@"
 endif
+
+# test-heap-api: the lifecycle-sensitive tests once more with HEAP_API=1 (test/aec_test_new.h then builds every instance with
+# create/destroy), against one resolved audiolib archive. audit-lifecycle-sets: each set is declared and archived only in its
+# own build.
+TEST_HEAP_GOALS = test-lifecycle test-heap-alignment test-static-aec test-handle-ready test-memory-layout \
+                  test-zero-heap test-aec-array test-aec-array-flow test-aec-res test-split-entry-2 test-shared-far-spec \
+                  test-shared-fft-handle test-config-validation test-rate-structural test-delay-num-filters
+.PHONY: test-heap-api audit-lifecycle-sets
+test-heap-api:
+	+@ac="$$($(MAKE) -s --no-print-directory -C $(COMMON_DIR) $(COMMON_FWD) HEAP_API=1 print-lib-path)"; \
+	 test -n "$$ac" || exit 1; \
+	 for t in $(TEST_HEAP_GOALS) audit-lifecycle-sets; do \
+	   echo "== HEAP_API=1 $$t"; $(MAKE) --no-print-directory HEAP_API=1 $$t COMMON_LIB="$$ac" || exit 1; done
+audit-lifecycle-sets:
+	+@$(MAKE) -s --no-print-directory lib > /dev/null || exit 1; \
+	 lib="$$($(MAKE) -s --no-print-directory print-lib-path)"; \
+	 sh $(COMMON_DIR)/scripts/check_lifecycle_sets.sh $(HEAP_API) "$$lib" "$(CC)" \
+	   "-std=gnu99 -I./include -I$(COMMON_DIR)/include -I$(COMMON_DIR)" aec.h:aec_create:aec_destroy:aec_get_mem_size:aec_init:aec_uninit
 
 # --- Query targets -------------------------------------------------------
 # print-obj-dir / print-lib-path report this invocation's own build identity and never shell out to audiolib. print-bin-dir
@@ -1317,7 +1357,7 @@ endif
 #   2. `nm -A` on the archive: no fprintf/vfprintf/printf/puts/fputs/fputc/fwrite/stderr/__stderrp, defined or undefined.
 #   3. link test/no_stdio_main.c (itself stdio-free) with the archive and audiolib's NO_STDIO=1 archive, and `nm -A` the
 #      executable against the same set (the NE10 backend carries no stdio references).
-#   4. run it; exit code 0 means aec_create, one aec_process hop and aec_destroy needed no stdio.
+#   4. run it; exit code 0 means building the instance, one aec_process hop and ending it needed no stdio.
 AUDIT_STRICT_ALL  = fprintf|vfprintf|printf|puts|fputs|fputc|fwrite|stderr|__stderrp
 AUDIT_STRICT_OWN  = fprintf|vfprintf|printf|puts|fputs
 AUDIT_BIN_DIR     = $(BIN_ROOT)/audit-no-stdio/$(BACKEND)
@@ -1491,11 +1531,11 @@ help:
 	@echo "                  regression test (test_shared_far_spec) -- run from c_impl/"
 	@echo "  test-spectral-reuse  Build + run spectrum-power reuse and fallback regression"
 	@echo "  test-heap-alignment  Check aligned arena allocation and failure cleanup"
-	@echo "  test-handle-ready    Every aec.h entry refuses a zero-filled, failed-create or destroyed handle"
-	@echo "  test-lifecycle  Build + run create/process/reset/destroy cycles and the destroyed-handle refusals"
+	@echo "  test-handle-ready    Every aec.h entry refuses a zero-filled, failed-build or ended handle"
+	@echo "  test-lifecycle  Build + run init/process/reset/uninit cycles and the ended-handle refusals"
 	@echo "                  (test_lifecycle) -- run from c_impl/"
 	@echo "  test-docs-smoke  Compile and run the C sample embedded in STATIC_MEMORY.md against the current aec.h"
-	@echo "  test-config-validation  Build + run the invalid-AecConfig rejection test (aec_get_mem_size, aec_init, aec_create)"
+	@echo "  test-config-validation  Build + run the invalid-AecConfig rejection test (aec_get_mem_size, aec_init)"
 	@echo "  test-delay-dominant-selection  Build + run the dominant-peak delay selection test"
 	@echo "                  (test_delay_dominant_selection) -- run from c_impl/"
 	@echo "  test-delay-admission  Build + run the single-channel shifted-delay admission test (confirm window, band, expiry)"
@@ -1513,7 +1553,7 @@ help:
 	@echo "                  (override TEST_STATIC_MIC/TEST_STATIC_REF/TEST_STATIC_SR as needed)"
 	@echo "  test-reset-parity  Build + run the permanent aec_reset()-equals-fresh-instance"
 	@echo "                    byte-identity gate (3 grids x full-res/ctx-only)"
-	@echo "  test-zero-heap  Prove caller-pool init/process/reset/destroy performs no allocation"
+	@echo "  test-zero-heap  Prove caller-pool init/process/reset/uninit performs no allocation"
 	@echo "  test-pyc-parity  Python<->C effect parity, two layers (std-math C vs Python, ship vs std-math C); lean suite"
 	@echo "                  by default, PYC_ARGS=--full for every scenario"
 	@echo "  test-python     The pytest suite (python/tests)"

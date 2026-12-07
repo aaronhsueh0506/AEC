@@ -5,13 +5,13 @@
  * only attribute any stdio symbol it finds to libaec.a (built with
  * NO_STDIO=1), the audiolib archive it is linked against, or the
  * platform CRT — never to this harness. The only observable output is the
- * process exit code: exercise one real hop through the engine
- * (aec_create -> aec_process -> aec_destroy) and report success/failure
- * via the return value.
+ * process exit code: exercise one real hop through the engine (build ->
+ * aec_process -> end, with the build's lifecycle set: test_aec_new /
+ * test_aec_free) and report success/failure via the return value.
  *
  * Exit codes:
- *   0  -> aec_create + one hop of aec_process + aec_destroy all succeeded
- *   1  -> aec_create failed
+ *   0  -> build + one hop of aec_process + end all succeeded
+ *   1  -> the build failed
  *   2  -> aec_hop_size() returned an unusable value
  *   3  -> the RES gain stage (aec_res_internal.h) failed to initialise
  *
@@ -19,22 +19,24 @@
  * compiles this against a NO_STDIO=1 libaec.a + the resolved audiolib
  * archive, `nm`s the result, and runs it.
  */
+#define AUDIO_LIB_BUILD   /* test: both lifecycle sets are declared in a HEAP_API=1 build */
 #include "aec.h"
 #include "aec_internal.h"
 #ifndef AEC_NO_ARRAY
 #include "aec_res_internal.h"
 #endif
 #include <string.h>
+#include "aec_test_new.h"
 
 int main(void) {
     AecConfig cfg;
     aec_config_from_level(&cfg, AEC_LEVEL_BALANCED, 16000);
 
     Aec *a = NULL;
-    if ((a = aec_create(&cfg)) == NULL) return 1;
+    if ((a = test_aec_new(&cfg)) == NULL) return 1;
 
     int hop = aec_hop_size(a);
-    if (hop <= 0 || hop > 4096) { aec_destroy(a); return 2; }
+    if (hop <= 0 || hop > 4096) { test_aec_free(a); return 2; }
 
     float mic[4096];
     float ref[4096];
@@ -44,7 +46,7 @@ int main(void) {
 
     aec_process(a, mic, ref, out);
 
-    aec_destroy(a);
+    test_aec_free(a);
 
 #ifndef AEC_NO_ARRAY
     {

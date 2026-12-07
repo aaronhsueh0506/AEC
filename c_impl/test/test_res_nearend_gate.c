@@ -2,6 +2,7 @@
  * is the only source of the DT floor, and AecResidualViewFull exports that exact
  * decision for fused consumers. Standalone runner (make
  * test-res-nearend-gate), exit != 0 on any failure. */
+#define AUDIO_LIB_BUILD   /* test: both lifecycle sets are declared in a HEAP_API=1 build */
 #include "aec.h"
 #include "aec_view_internal.h"
 #include "aec_white_box.h"
@@ -9,6 +10,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <math.h>
+#include "aec_test_new.h"
 
 static int g_fail = 0;
 #define CHECK(cond, ...) do { if (!(cond)) { printf("FAIL: "); printf(__VA_ARGS__); printf("\n"); g_fail = 1; } } while (0)
@@ -93,7 +95,7 @@ int main(void) {
 
     aec_config_from_level(&cfg, AEC_LEVEL_BALANCED, 16000);
     cfg.residual = AEC_RESIDUAL_FULL;   /* r2 is readable through the residual view; driven by the split entry points */
-    CHECK((a = aec_create(&cfg)) != NULL, "aec_create succeeds");
+    CHECK((a = test_aec_new(&cfg)) != NULL, "aec_create succeeds");
     hop = aec_hop_size(a);
     mic = (float*)calloc((size_t)hop, sizeof(float));
     ref = (float*)calloc((size_t)hop, sizeof(float));
@@ -135,7 +137,7 @@ int main(void) {
     CHECK(a->a3_sg.dt_protect_active == 0, "dt_aware_res_floor_enabled=0: never lifted");
 
     free(mic); free(ref);
-    aec_destroy(a);
+    test_aec_free(a);
     printf(g_fail ? ">>> FAIL\n" : ">>> PASS\n");
     return g_fail;
 }

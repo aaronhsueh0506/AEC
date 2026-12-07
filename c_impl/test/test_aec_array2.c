@@ -13,6 +13,7 @@
  * error, and the instance's gain / gain application against the explicit forms.
  *
  * Run from c_impl/:  make test-aec-array-2   (G2_VERBOSE=<file> writes every hop's unchained group hashes) */
+#define AUDIO_LIB_BUILD   /* test: both lifecycle sets are declared in a HEAP_API=1 build */
 #include "aec.h"
 #include "aec_view_internal.h"
 #include "aec_res_internal.h"
@@ -86,7 +87,7 @@ static void* g2a_create(const G2ACase* c, int mode) {
 
 static void g2a_destroy(void* p) {
     NewH* h = (NewH*)p;
-    aec_destroy(h->a);
+    aec_uninit(h->a);
     free(h->mem); free(h);
 }
 

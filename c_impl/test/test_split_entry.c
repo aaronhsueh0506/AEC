@@ -9,6 +9,7 @@
  * instance.
  *
  * Run from c_impl/:  make test-split-entry */
+#define AUDIO_LIB_BUILD   /* test: both lifecycle sets are declared in a HEAP_API=1 build */
 #include "aec.h"
 #include "aec_view_internal.h"
 #include "aec_white_box.h"

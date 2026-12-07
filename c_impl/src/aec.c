@@ -1,4 +1,5 @@
 /* Top-level PBFDKF AEC orchestration with the post-filter chain. */
+#define AUDIO_LIB_BUILD   /* library source: the caller-owned lifecycle is declared in either build */
 #include "aec.h"
 #include "aec_impl.h"
 #include "aec_internal.h"
@@ -516,6 +517,7 @@ static inline int aec_state_lane(const AecConfig* cfg, int lane) {
 static size_t aec_mem_size_resolved(const AecResolved* rs);
 static Aec* aec_init_resolved(void* mem, size_t mem_size, const AecResolved* rs);
 
+#ifdef AUDIO_HEAP_API
 static Aec* aec_create_resolved(const AecResolved* rs) {
     void* block = NULL;
     Aec*  a;
@@ -534,6 +536,7 @@ Aec* aec_create(const AecConfig* cfg) {
     AecResolved rs;
     return aec_resolve(cfg, &rs) ? aec_create_resolved(&rs) : NULL;
 }
+#endif
 
 /* ── reference alignment ring sizing ─────────────────────────────────────── */
 
@@ -921,10 +924,7 @@ static uint8_t* aec_carve_filters(Aec* a, uint8_t* ptr, const AecResolved* rs,
     if ((opt->lane ? pbfdkf_init_static_borrowed(&a->main_filter, ptr, kf_sz, blk, np, tn->mu, tn->delta, hop, cfg->sample_rate,
                                                  a->post_fft, &opt->scratch->main_kf)
                    : pbfdkf_init_static(&a->main_filter, ptr, kf_sz, blk, np, tn->mu, tn->delta, hop, cfg->sample_rate,
-                                        a->post_fft)) != 0) {
-        fft_destroy(a->post_fft); a->post_fft = NULL;
-        return NULL;
-    }
+                                        a->post_fft)) != 0) return NULL;
     a->main_filter.base.poor_excitation_counter = aec_blocks_to_hops(1000, hop, cfg->sample_rate);
     a->main_filter.base.constraint_round_robin = 1;
     ptr += kf_sz;
@@ -937,11 +937,7 @@ static uint8_t* aec_carve_filters(Aec* a, uint8_t* ptr, const AecResolved* rs,
                                                               hop, cfg->sample_rate, a->post_fft, &a->main_filter.base,
                                                               &opt->scratch->shadow)
                        : pbfdaf_init_static_follower(&a->shadow_filter, ptr, af_sz, blk, np, tn->shadow_mu_nlms, tn->delta, hop,
-                                                     cfg->sample_rate, a->post_fft, &a->main_filter.base)) != 0) {
-            pbfdkf_free(&a->main_filter);
-            fft_destroy(a->post_fft); a->post_fft = NULL;
-            return NULL;
-        }
+                                                     cfg->sample_rate, a->post_fft, &a->main_filter.base)) != 0) return NULL;
         a->shadow_filter.poor_excitation_counter = a->main_filter.base.poor_excitation_counter;
         a->shadow_filter.saturated_capture = 0;
         a->shadow_filter.lightweight = 1;
@@ -957,12 +953,7 @@ static uint8_t* aec_carve_filters(Aec* a, uint8_t* ptr, const AecResolved* rs,
         size_t obs_sz = pbfdaf_get_mem_size(blk, np, hop, 1);
         if (pbfdaf_init_static(&a->observer_filter, ptr, obs_sz, blk, np,
                                tn->live_observer_mu, tn->delta, hop, 1,
-                               cfg->sample_rate, a->post_fft) != 0) {
-            if (a->has_shadow) pbfdaf_free(&a->shadow_filter);
-            pbfdkf_free(&a->main_filter);
-            fft_destroy(a->post_fft); a->post_fft = NULL;
-            return NULL;
-        }
+                               cfg->sample_rate, a->post_fft) != 0) return NULL;
         a->observer_filter.poor_excitation_counter = a->main_filter.base.poor_excitation_counter;
         a->observer_filter.saturated_capture = 0;
         a->observer_filter.lightweight = 1;
@@ -1312,17 +1303,11 @@ static uint8_t* aec_carve_hop_scratch(Aec* a, uint8_t* ptr, const AecResolved* r
         a->scr_mu_buf    = (float*)ptr; ptr += ALIGN16((size_t)K   * sizeof(float));
         a->scr_e2ref_arr = (float*)ptr; ptr += ALIGN16((size_t)K   * sizeof(float));
     }
-    /* Mic-path HPF; hpf_init() failure unwinds the earlier allocations. */
+    /* Mic-path HPF. */
     if (tn->enable_highpass) {
         a->hp_mic = hpf_init(ptr, hpf_get_mem_size(),
                              tn->highpass_cutoff_hz, cfg->sample_rate);
-        if (!a->hp_mic) {
-            fft_destroy(a->post_fft); a->post_fft = NULL;
-            if (a->has_observer) pbfdaf_free(&a->observer_filter);
-            if (a->has_shadow) pbfdaf_free(&a->shadow_filter);
-            pbfdkf_free(&a->main_filter);
-            return NULL;
-        }
+        if (!a->hp_mic) return NULL;
         ptr += ALIGN16(hpf_get_mem_size());
     }
 
@@ -1513,21 +1498,22 @@ Aec* aec_init(void* mem, size_t mem_size, const AecConfig* cfg_in) {
     return aec_init_ex(mem, mem_size, cfg_in, NULL);
 }
 
-void aec_destroy(Aec* a) {
-    void* heap;
-    if (aec_unusable(a)) return;
-    if (AEC_IS_ARRAY(a)) { aec_array_impl_destroy(a); return; }
-    /* The FFT handle, high-pass filter and filters all live in the instance's pool, so these only drop references. */
-    if (a->post_fft) { fft_destroy(a->post_fft); a->post_fft = NULL; }
-    if (a->hp_mic) { hpf_destroy(a->hp_mic); a->hp_mic = NULL; }
-    pbfdkf_free(&a->main_filter);
-    if (a->has_shadow) pbfdaf_free(&a->shadow_filter);
-    if (a->has_observer) pbfdaf_free(&a->observer_filter);
-
-    heap = a->is_static ? NULL : a->heap_arena;
-    a->ready = 0;
-    if (heap) free(heap);       /* aec_create(): the block that holds *a; nothing touches *a after this */
+/* Everything an instance builds (FFT, filters, high-pass filter, delay estimator; an array's lanes and shared FFT) is carved
+ * from its one block, so ending the instance ends them too. */
+void aec_uninit(Aec* a) {
+    AecResolved rs;
+    if (aec_unusable(a) || !a->is_static) return;
+    rs.cfg = a->cfg;
+    rs.tun = a->tun;
+    memset(a, 0, aec_mem_size_resolved(&rs));   /* the bytes aec_init() sized from the same cfg and tuning */
 }
+
+#ifdef AUDIO_HEAP_API
+void aec_destroy(Aec* a) {
+    if (aec_unusable(a) || a->is_static) return;   /* an aec_init() instance is ended by aec_uninit() */
+    free(a->heap_arena);   /* aec_create(): the block that holds *a and everything it carved */
+}
+#endif
 
 int aec_hop_size(const Aec* a) {
     if (aec_unusable(a)) return 0;
@@ -3063,8 +3049,10 @@ Aec* aec_testing_init(void* mem, size_t mem_size, const AecConfig* cfg, const Ae
     return aec_resolve_tuned(cfg, tun, &rs) ? aec_init_resolved(mem, mem_size, &rs) : NULL;
 }
 
+#ifdef AUDIO_HEAP_API
 Aec* aec_testing_create(const AecConfig* cfg, const AecTuning* tun) {
     AecResolved rs;
     return aec_resolve_tuned(cfg, tun, &rs) ? aec_create_resolved(&rs) : NULL;
 }
+#endif
 #endif
